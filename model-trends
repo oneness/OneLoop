@@ -38,6 +38,14 @@ set -euo pipefail
 # rows the page had as well as how many are shown, so a trimmed table cannot be
 # mistaken for the whole of it.
 #
+# Two current coding-agent boards follow. Terminal-Bench 4.1 is read from the
+# POST endpoint the leaderboard page calls itself; SWE-bench Pro's "Full HARD"
+# table comes from the server-rendered data embedded in Scale's page, which
+# also carries a creation date per entry. Both name an agent and a model
+# together, so the harness is part of the result. The old SWE-bench Verified
+# board is not used: its checked entries end in 2025 and it no longer
+# distinguishes frontier models. `--limit` sets how many rows each shows.
+#
 # The rankings return dated permaslugs such as
 # `openai/gpt-6-luna-20260922`, while the price catalogue keys on the bare
 # model id, so this strips the date suffix before joining.
@@ -51,8 +59,8 @@ usage() {
 usage: ./model-trends [--limit N] [--view day|week|month]
 
 Show the trending and the most popular models on OpenRouter, each with its
-input price, output price and context window, then the OpenCode Go plan.
-Prices and costs are US dollars.
+input price, output price and context window, then the OpenCode Go plan,
+Terminal-Bench 4.1 and SWE-bench Pro. Prices and costs are US dollars.
 
   --limit N              how many models to show per list (default 15)
   --view day|week|month  window for the trending list (default week)
@@ -60,6 +68,10 @@ Prices and costs are US dollars.
 The OpenCode table lists the ten busiest models of the Go plan — free models
 first, then the rest by descending requests per 5 hours — each with a bar drawn
 from that request count, and the title says how many the page had.
+
+The last two tables are current coding-agent boards: each shows the date,
+model, agent, reasoning effort and score. SWE-bench Pro's date is the entry's
+creation date, which the page does not display in the table itself.
 EOF
 }
 
@@ -168,6 +180,26 @@ fetch_opencode_go() {
     --header "Accept: text/html" \
     --header "User-Agent: OneLoop-model-trends" \
     "https://opencode.ai/console/go"
+}
+
+# Terminal-Bench renders skeleton rows and fills them from this POST, so the
+# request is the same one the page makes: a package and a leaderboard name.
+fetch_terminal_bench() {
+  curl --fail --silent --show-error --location \
+    --header "Accept: application/json" \
+    --header "Content-Type: application/json" \
+    --header "User-Agent: OneLoop-model-trends" \
+    --data '{"package":"terminal-bench/terminal-bench","name":"4-1-0"}' \
+    "https://ofhuhcpkvzjlejydnvyd.supabase.co/functions/v1/leaderboard-read"
+}
+
+# SWE-bench Pro's comparison table is server-rendered HTML, so it is read with
+# an HTML Accept header like the Go plan page.
+fetch_swebench_pro() {
+  curl --fail --silent --show-error --location \
+    --header "Accept: text/html" \
+    --header "User-Agent: OneLoop-model-trends" \
+    "https://labs.scale.com/leaderboard/swe_bench_pro_public_v2"
 }
 
 # Trending: join the usage ranking against the price catalogue and emit one
@@ -435,6 +467,67 @@ build_go_rows() {
   '
 }
 
+# Terminal-Bench: only rows the board displays, sorted by resolution rate.
+# The columns are the ones that identify a result — date, model, agent and
+# reasoning effort — and the plain score. The run's cost, token totals and
+# confidence interval are deliberately left out: they describe how the
+# benchmark was run, not the model.
+build_terminal_bench_rows() {
+  local data=$1
+
+  jq -r --argjson limit "$limit" '
+    [.rows[] | select(.status == "display")]
+    | sort_by(-((.metrics // {}).accuracy // 0))
+    | .[0:$limit][]
+    | . as $row
+    | ($row.metadata // {}) as $meta
+    | ($row.metrics // {}) as $m
+    | [
+        ($meta.date // ""),
+        (($meta.model_display // {}).label // ""),
+        (($meta.agent_display // {}).label // ""),
+        ($meta.reasoning_effort // "n/a"),
+        ((($m.display_accuracy // "") | gsub("\\*"; "") | split("%")[0])
+         | if . == "" then (($m.accuracy // 0) | tostring) else . end)
+      ]
+    | @tsv
+  ' "$data"
+}
+
+# Scale's HARD table is rendered from a server-side React stream. The stream
+# carries each entry's `createdAt`, which the visible table does not show, so
+# the rows are read from that data rather than from the HTML cells. The label
+# reads "Model (Agent) effort" and is split into its three columns.
+parse_swebench_pro_rows() {
+  local page=$1
+
+  grep -oP '(?<=self\.__next_f\.push\(\[1,)("(?:[^"\\]|\\.)*")' "$page" \
+    | jq -r . \
+    | awk '
+        BEGIN { RS = "\"key\":\"hard\",\"label\":\"HARD\",\"entries\":" }
+        NR == 1 { next }
+        {
+          rest = substr($0, index($0, "["))
+          end = index(rest, "}]")
+          if (end == 0) next
+          printf "{\"entries\":%s}\n", substr(rest, 1, end + 1)
+        }
+      ' \
+    | jq -r '
+        def fixed2:
+          tostring as $s | ($s | split(".")) as $p
+          | if ($p | length) == 1 then $s + ".00"
+            elif (($p[1] | length) == 1) then $s + "0"
+            else $s end;
+
+        .entries[]
+        | .model as $label
+        | ($label | capture("^(?<m>[^\\(]+) \\((?<a>[^)]+)\\) (?<e>.+)$")) as $parts
+        | [.createdAt[0:10], $parts.m, $parts.a, $parts.e, (.score | fixed2)]
+        | @tsv
+      '
+}
+
 # Prices are quoted per token, which is awkward to read. Convert to US dollars
 # per million tokens, keeping enough decimals that a tenth-of-a-cent rate does
 # not round down to a misleading zero.
@@ -578,7 +671,9 @@ catalogue=$(mktemp)
 ranking=$(mktemp)
 popular=$(mktemp)
 opencode_page=$(mktemp)
-trap 'rm -f "$catalogue" "$ranking" "$popular" "$opencode_page"' EXIT
+terminal_data=$(mktemp)
+pro_page=$(mktemp)
+trap 'rm -f "$catalogue" "$ranking" "$popular" "$opencode_page" "$terminal_data" "$pro_page"' EXIT
 
 fetch_catalogue >"$catalogue"
 
@@ -591,6 +686,24 @@ fetch_most_popular >"$popular"
 go_rows=""
 if fetch_opencode_go >"$opencode_page"; then
   go_rows=$(parse_go_rows "$opencode_page")
+fi
+
+# Both current boards are optional in the same way: a source that cannot be
+# read leaves the other tables standing rather than failing the whole report.
+terminal_rows=""
+terminal_count=0
+if fetch_terminal_bench >"$terminal_data" \
+  && terminal_rows=$(build_terminal_bench_rows "$terminal_data") \
+  && terminal_count=$(jq '[.rows[] | select(.status == "display")] | length' "$terminal_data"); then
+  : # the rows and the count are set above
+fi
+
+pro_rows=""
+pro_count=0
+if fetch_swebench_pro >"$pro_page" \
+  && all_pro_rows=$(parse_swebench_pro_rows "$pro_page"); then
+  pro_rows=$(printf '%s\n' "$all_pro_rows" | head -n "$limit")
+  pro_count=$(printf '%s\n' "$all_pro_rows" | grep -c '[^[:space:]]' || true)
 fi
 
 openrouter_header=$(printf 'MODEL ID\tIN ($/M)\tOUT ($/M)\tCTX (k)\tTOKENS (B)')
@@ -618,6 +731,28 @@ if [ -z "$go_rows" ]; then
   echo
 fi
 
+terminal_shown=$(printf '%s' "$terminal_rows" | grep -c '[^[:space:]]' || true)
+
+print_table "Terminal-Bench 4.1 ($terminal_shown of $terminal_count rows)" \
+  "$(printf 'DATE\tMODEL\tAGENT\tEFFORT\tSCORE')" \
+  "$terminal_rows"
+
+if [ -z "$terminal_rows" ]; then
+  echo "note: the Terminal-Bench table could not be read from https://www.tbench.ai/leaderboard"
+  echo
+fi
+
+pro_shown=$(printf '%s' "$pro_rows" | grep -c '[^[:space:]]' || true)
+
+print_table "SWE-bench Pro - Full HARD ($pro_shown of $pro_count rows)" \
+  "$(printf 'DATE\tMODEL\tAGENT\tEFFORT\tSCORE')" \
+  "$pro_rows"
+
+if [ -z "$pro_rows" ]; then
+  echo "note: the SWE-bench Pro table could not be read from https://labs.scale.com/leaderboard/swe_bench_pro_public_v2"
+  echo
+fi
+
 echo "note: the Go Plus plan raises these limits; see https://opencode.ai/console/go"
 echo
-echo "Sources: https://openrouter.ai/rankings, https://openrouter.ai/models and https://opencode.ai/console/go"
+echo "Sources: https://openrouter.ai/rankings, https://openrouter.ai/models, https://opencode.ai/console/go, https://www.tbench.ai/leaderboard and https://labs.scale.com/leaderboard/swe_bench_pro_public_v2"
