@@ -111,7 +111,13 @@ where
 /// What one request came back with. A refusal is not an answer, and a
 /// conversation that outgrew its window is the one refusal the loop can cure.
 enum Attempt {
-    Answered(ProviderResponse),
+    /// The response and the wait from just before the request was assembled to
+    /// the whole response being in hand. Kept together so the caller can print
+    /// the timing after the answer rather than before it.
+    Answered {
+        response: ProviderResponse,
+        took: Duration,
+    },
     Overflow,
     Refused,
 }
@@ -165,8 +171,8 @@ impl Agent {
         // returns, so the user can put the next prompt into a fresh one while
         // the old conversation is summarized in the background.
         loop {
-            let response = match self.request(&mut active_model, &mut announced).await? {
-                Attempt::Answered(response) => response,
+            let (response, took) = match self.request(&mut active_model, &mut announced).await? {
+                Attempt::Answered { response, took } => (response, took),
 
                 Attempt::Overflow => {
                     let Some(job) = self.begin_handoff()? else {
@@ -183,6 +189,9 @@ impl Agent {
             };
 
             self.keep(&response)?;
+            // The answer is out before the line about it: stdout and stderr can
+            // interleave, and a timing line above the answer reads as part of it.
+            output::tick(&format!("response in {}", output::elapsed(took)));
 
             if !continues(&response) {
                 break;
@@ -276,6 +285,11 @@ impl Agent {
             }
         };
         spinner.stop();
+        // The clock started before the request was assembled, so this is the
+        // wait the prompt actually saw: assembly, retries, fallback, and the
+        // whole response, not just the wire time. The caller prints it after
+        // the answer.
+        let took = api_start.elapsed();
 
         // `active` was just set to the model that answered, which may differ
         // from the one requested after a fallback.
@@ -292,7 +306,7 @@ impl Agent {
         // prefers it over the estimate until the session moves on.
         self.last_input_tokens = response.input_tokens;
 
-        Ok(Attempt::Answered(response))
+        Ok(Attempt::Answered { response, took })
     }
 
     /// Writes one response into the transcript and, when it has words, onto
