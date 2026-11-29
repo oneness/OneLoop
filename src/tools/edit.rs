@@ -21,6 +21,7 @@ use crate::tools::{
 
 use refusal::Refusal;
 
+mod hint;
 mod matcher;
 mod refusal;
 mod show;
@@ -31,17 +32,20 @@ pub struct EditTool;
 
 /// The rule the schema states for an anchor and its replacement, written once:
 /// a model reading one tool must not be taught two versions of one requirement.
-const OLD_STR_DESCRIPTION: &str = "The exact existing text to replace. It must \
-                                   uniquely match one place in the file unless \
-                                   `replace_all` is set: include 2 to 3 lines of \
-                                   unchanged code immediately before and after the \
-                                   change to anchor the match, and never leave it \
-                                   empty.";
+const OLD_STR_DESCRIPTION: &str = "The exact existing text to replace, copied \
+                                   from a current read of this file. Use the \
+                                   shortest block that is unique, unless \
+                                   `replace_all` is set. Add surrounding lines \
+                                   only if you copied those lines too; do not \
+                                   reconstruct context from memory. Re-read the \
+                                   file after a formatter or shell command \
+                                   changes it. Never leave it empty.";
 /// The other half of that rule: what the replacement owes the anchor.
-const NEW_STR_DESCRIPTION: &str = "The complete replacement text. It must keep the \
-                                   surrounding anchor lines `old_str` included, and \
-                                   never carry truncation comments like `// ... \
-                                   existing code ...` or `# ... unchanged`.";
+const NEW_STR_DESCRIPTION: &str = "The complete replacement text. Keep any \
+                                   surrounding lines from `old_str` that should \
+                                   remain, and never carry truncation comments \
+                                   like `// ... existing code ...` or `# ... \
+                                   unchanged`.";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -251,6 +255,19 @@ mod tests {
             result.content
         );
         result.content
+    }
+
+    #[tokio::test]
+    async fn the_schema_asks_for_an_anchor_copied_from_a_current_read() {
+        let schema = EditTool.schema();
+        let description = schema["properties"]["old_str"]["description"]
+            .as_str()
+            .expect("the anchor has a description");
+
+        assert!(
+            description.contains("current read") && description.contains("shortest block"),
+            "{description}"
+        );
     }
 
     #[tokio::test]

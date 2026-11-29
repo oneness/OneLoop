@@ -58,6 +58,15 @@ stdout, the trace to stderr.
 <!-- edge: agent::compact>agent::metrics -->
 <!-- edge: models>models::retry -->
 
+An edit that misses ends in `tools::edit`: `steps` asks `matcher` for a place,
+then `hint` turns the miss into a correction, using `show` to render the lines
+to copy.
+<!-- module: tools::edit --> <!-- module: tools::edit::steps --> <!-- module: tools::edit::matcher -->
+<!-- module: tools::edit::hint --> <!-- module: tools::edit::show -->
+<!-- edge: tools::edit>tools::edit::steps -->
+<!-- edge: tools::edit::steps>tools::edit::matcher --> <!-- edge: tools::edit::steps>tools::edit::hint -->
+<!-- edge: tools::edit::hint>tools::edit::matcher --> <!-- edge: tools::edit::hint>tools::edit::show -->
+
 ## Where to start reading
 
 `src/main.rs` → `app.rs` → `agent.rs` → `agent/turn.rs`, then follow the one

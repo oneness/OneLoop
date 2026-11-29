@@ -9,6 +9,7 @@ use std::path::Path;
 use anyhow::Result;
 
 use super::Fault;
+use super::hint;
 use super::matcher;
 use super::refusal::Refusal;
 use super::show;
@@ -105,10 +106,7 @@ pub(super) fn locate_all(content: &str, old_str: &str, path: &Path) -> Result<Fo
 /// The refusal an anchor earns for naming no place, with the lines that almost
 /// carried it.
 fn missed(content: &str, path: &Path, old_str: &str) -> Refusal {
-    Refusal::miss(
-        path,
-        &show::hint(content, &matcher::probes(content, old_str)),
-    )
+    Refusal::miss(path, &hint::render(content, old_str))
 }
 
 /// What the tool did, in the words the model reads: the pass that matched, the

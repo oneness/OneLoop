@@ -51,6 +51,8 @@ fn tool_calls_block() -> &'static str {
 - Send every tool call you already know in **one response**, not one per turn.
 - Several changes to one file: one call per change, sent together in that file's \
   order. They apply in the order sent, each against what the previous one wrote.
+- If a formatter or shell command changes a file you already read, re-read it \
+  before copying text from it into another tool call.
 - Wait for a result only when you need what it says to write the next call."
 }
 
@@ -251,6 +253,18 @@ mod tests {
 
         assert!(prompt.contains("one response"));
         assert!(prompt.contains("They apply in the order sent"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A formatter can change a file after a read; the next edit needs a fresh
+    /// copy, and the prompt is where the model is told to ask for one.
+    #[test]
+    fn the_prompt_says_to_re_read_after_a_file_changes() {
+        let dir = temp_dir("reread");
+
+        let prompt = system_prompt(&dir, &["edit"], &[]);
+
+        assert!(prompt.contains("re-read it"), "{prompt}");
         let _ = fs::remove_dir_all(&dir);
     }
 
