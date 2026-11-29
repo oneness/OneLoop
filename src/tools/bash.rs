@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tokio::process::Command;
 use tokio::time::{Duration, timeout};
 
-use crate::output::{DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, elide, truncate_tail};
+use crate::output::{DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, elide, truncate_middle};
 use crate::tools::AgentContext;
 
 use super::{Tool, ToolResult};
@@ -20,6 +20,7 @@ const DEFAULT_TIMEOUT_SECS: u64 = 30;
 pub struct BashTool;
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct BashInput {
     command: String,
     timeout_secs: Option<u64>,
@@ -76,7 +77,7 @@ pub async fn run(command_text: &str, cwd: &Path, timeout_secs: u64) -> Result<To
     }
 
     Ok(ToolResult {
-        content: truncate_tail(&combined, DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES),
+        content: truncate_middle(&combined, DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES),
         is_error: !success,
     })
 }
@@ -142,11 +143,31 @@ mod tests {
         }
     }
 
+    /// An extra field is an error, not a field serde quietly drops: the model
+    /// has to hear that its call was wrong before it retries.
+    #[test]
+    fn an_unknown_field_is_refused() {
+        let error = serde_json::from_value::<BashInput>(json!({
+            "command": "ls",
+            "comand": "pwd"
+        }))
+        .unwrap_err()
+        .to_string();
+
+        assert!(error.contains("unknown field `comand`"), "{error}");
+    }
+
     #[tokio::test]
-    async fn a_long_output_keeps_its_last_lines_and_says_so() {
+    async fn a_long_output_keeps_both_ends_and_says_so() {
         let result = run("seq 1 5000", &std::env::temp_dir(), 30).await.unwrap();
 
-        assert!(result.content.contains("\n5000") && result.content.contains("output truncated"));
+        assert!(
+            result.content.contains("1\n")
+                && result.content.contains("\n5000")
+                && result.content.contains("output truncated"),
+            "{}",
+            result.content
+        );
     }
 
     #[tokio::test]

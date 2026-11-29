@@ -106,12 +106,18 @@ impl Session {
         self.append(message)
     }
 
-    pub fn push_tool_call(&mut self, id: String, name: String, arguments: Value) -> Result<()> {
+    pub fn push_tool_call(
+        &mut self,
+        id: String,
+        name: String,
+        arguments: Value,
+        parse_error: Option<String>,
+    ) -> Result<()> {
         let message = Message::ToolCall(ToolCall {
             id,
             name,
             arguments,
-            parse_error: None,
+            parse_error,
         });
         self.append(message)
     }
@@ -416,10 +422,15 @@ mod tests {
     fn repair_closes_tool_calls_without_results() {
         let mut session = temp_session("dangling");
         session
-            .push_tool_call("call-1".into(), "bash".into(), json!({"command": "ls"}))
+            .push_tool_call(
+                "call-1".into(),
+                "bash".into(),
+                json!({"command": "ls"}),
+                None,
+            )
             .unwrap();
         session
-            .push_tool_call("call-2".into(), "read".into(), json!({"path": "x"}))
+            .push_tool_call("call-2".into(), "read".into(), json!({"path": "x"}), None)
             .unwrap();
         session
             .push_tool_result("call-1".into(), "bash".into(), "ok".into(), false)
@@ -467,7 +478,12 @@ mod tests {
     fn repair_leaves_complete_sessions_untouched() {
         let mut session = temp_session("complete");
         session
-            .push_tool_call("call-1".into(), "bash".into(), json!({"command": "ls"}))
+            .push_tool_call(
+                "call-1".into(),
+                "bash".into(),
+                json!({"command": "ls"}),
+                None,
+            )
             .unwrap();
         session
             .push_tool_result("call-1".into(), "bash".into(), "ok".into(), false)
@@ -478,6 +494,38 @@ mod tests {
         assert_eq!(repaired, 0);
         assert_eq!(session.messages().len(), 2);
         let _ = fs::remove_file(session.path());
+    }
+
+    /// A call whose arguments never decoded keeps that fact on disk: a later
+    /// run reading the session can tell it apart from a call whose result
+    /// merely reported bad arguments.
+    #[test]
+    fn a_parse_error_survives_a_session_round_trip() {
+        let cwd = project_dir("parse-error");
+        {
+            let mut session = Session::open(&cwd, SessionPolicy::Project).unwrap();
+            session
+                .push_tool_call(
+                    "call-1".into(),
+                    "bash".into(),
+                    json!({"command": "ls"}),
+                    Some("expected value at line 1".into()),
+                )
+                .unwrap();
+            session
+                .push_tool_result("call-1".into(), "bash".into(), "invalid JSON".into(), true)
+                .unwrap();
+        }
+
+        let reopened = Session::open(&cwd, SessionPolicy::Project).unwrap();
+        match &reopened.messages()[0] {
+            Message::ToolCall(call) => assert_eq!(
+                call.parse_error.as_deref(),
+                Some("expected value at line 1")
+            ),
+            other => panic!("expected a tool call, got {other:?}"),
+        }
+        let _ = fs::remove_dir_all(&cwd);
     }
 
     /// A one-shot uses one of these: it must not inherit a session on disk.

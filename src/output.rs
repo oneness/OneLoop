@@ -152,16 +152,6 @@ pub fn head(message: &str) {
     eprintln!("{BOLD}  ── {message} ──{RESET}");
 }
 
-/// Truncate keeping the first lines, appending a notice when content was dropped.
-pub fn truncate_head(input: &str, max_bytes: usize, max_lines: usize) -> String {
-    with_notice(truncate(input, max_bytes, max_lines, Keep::Head))
-}
-
-/// Truncate keeping the last lines, appending a notice when content was dropped.
-pub fn truncate_tail(input: &str, max_bytes: usize, max_lines: usize) -> String {
-    with_notice(truncate(input, max_bytes, max_lines, Keep::Tail))
-}
-
 /// One line-window of a file, head-truncated to the byte cap, with a notice
 /// that names the absolute range and the `offset` that continues from it.
 ///
@@ -218,6 +208,42 @@ pub fn truncate_window(file_lines: &[&str], first: usize, last: usize, max_bytes
     content
 }
 
+/// The two ends of a payload too long to show whole, inside one total byte and
+/// line budget. The head says what ran; the tail usually says how it ended.
+/// A shorter middle is the part a reader would least need, and the notice names
+/// exactly how many bytes were left out. With room for fewer than two lines the
+/// payload is cut as one piece, so neither end is lost.
+pub fn truncate_middle(input: &str, max_bytes: usize, max_lines: usize) -> String {
+    if input.len() <= max_bytes && input.lines().count() <= max_lines {
+        return input.to_string();
+    }
+
+    let lines: Vec<&str> = input.lines().collect();
+    let half_lines = max_lines / 2;
+    let (head_text, tail_text) = if lines.len() == 1 {
+        // One line has two ends of its own: a compiler's whole error can be a
+        // single long line, and the verdict is at its end.
+        (lines[0].to_string(), lines[0].to_string())
+    } else if max_lines < 2 {
+        // Too little room for two line-ends: cut the payload as one piece
+        // rather than dropping both ends and leaving only the notice.
+        (input.to_string(), input.to_string())
+    } else {
+        let head_count = half_lines.min(lines.len().div_ceil(2));
+        let tail_from = lines.len().saturating_sub(half_lines).max(head_count);
+        (
+            lines[..head_count].join("\n"),
+            lines[tail_from..].join("\n"),
+        )
+    };
+    let half_bytes = max_bytes / 2;
+    let head = truncate_at_char_boundary(&head_text, half_bytes).trim_end();
+    let tail = truncate_tail_at_char_boundary(&tail_text, half_bytes).trim_start();
+    let elided = input.len().saturating_sub(head.len() + tail.len());
+
+    format!("{head}\n[output truncated: {elided} bytes elided]\n{tail}")
+}
+
 /// Longest suffix of `input` at most `max_bytes` long that starts on a UTF-8
 /// character boundary. The counterpart of [`truncate_at_char_boundary`], for a
 /// payload whose end is the part worth keeping.
@@ -245,106 +271,12 @@ pub fn truncate_at_char_boundary(input: &str, max_bytes: usize) -> &str {
     &input[..end]
 }
 
-struct TruncationResult {
-    content: String,
-    truncated: bool,
-    original_bytes: usize,
-    original_lines: usize,
-    shown_bytes: usize,
-    shown_lines: usize,
-}
-
-#[derive(Clone, Copy)]
-enum Keep {
-    Head,
-    Tail,
-}
-
-fn truncate(input: &str, max_bytes: usize, max_lines: usize, keep: Keep) -> TruncationResult {
-    let lines: Vec<&str> = input.lines().collect();
-    let original_bytes = input.len();
-    let original_lines = lines.len();
-    if original_bytes <= max_bytes && original_lines <= max_lines {
-        return TruncationResult {
-            content: input.to_string(),
-            truncated: false,
-            original_bytes,
-            original_lines,
-            shown_bytes: original_bytes,
-            shown_lines: original_lines,
-        };
-    }
-
-    let mut chosen: Vec<&str> = match keep {
-        Keep::Head => lines.iter().copied().take(max_lines).collect(),
-        Keep::Tail => {
-            let start = original_lines.saturating_sub(max_lines);
-            lines.iter().copied().skip(start).collect()
-        }
-    };
-
-    while joined_len(&chosen) > max_bytes && !chosen.is_empty() {
-        match keep {
-            Keep::Head => {
-                chosen.pop();
-            }
-            Keep::Tail => {
-                chosen.remove(0);
-            }
-        }
-    }
-
-    let mut content = chosen.join("\n");
-    if chosen.is_empty() && original_lines > 0 && max_lines > 0 && max_bytes > 0 {
-        let line = match keep {
-            Keep::Head => lines[0],
-            Keep::Tail => lines[original_lines - 1],
-        };
-        content = match keep {
-            Keep::Head => truncate_at_char_boundary(line, max_bytes).to_string(),
-            Keep::Tail => truncate_tail_at_char_boundary(line, max_bytes).to_string(),
-        };
-    }
-    let shown_bytes = content.len();
-    let shown_lines = if chosen.is_empty() {
-        usize::from(!content.is_empty())
-    } else {
-        chosen.len()
-    };
-    let truncated = shown_bytes < original_bytes || original_lines > max_lines;
-
-    TruncationResult {
-        content,
-        truncated,
-        original_bytes,
-        original_lines,
-        shown_bytes,
-        shown_lines,
-    }
-}
-
 fn joined_len(lines: &[&str]) -> usize {
     if lines.is_empty() {
         0
     } else {
         lines.iter().map(|line| line.len()).sum::<usize>() + (lines.len() - 1)
     }
-}
-
-fn with_notice(result: TruncationResult) -> String {
-    if !result.truncated {
-        return result.content;
-    }
-
-    let mut content = result.content;
-    if !content.ends_with('\n') && !content.is_empty() {
-        content.push('\n');
-    }
-    content.push_str(&format!(
-        "[output truncated: showing {} of {} lines, {} of {} bytes]",
-        result.shown_lines, result.original_lines, result.shown_bytes, result.original_bytes
-    ));
-    content
 }
 
 // ── Trace lines ───────────────────────────────────────────────────────
@@ -395,36 +327,54 @@ mod tests {
     use super::*;
 
     #[test]
-    fn truncation_preserves_original_when_input_fits_limits() {
-        let input = "one\r\ntwo\r\n";
-        assert_eq!(truncate_head(input, 64, 4), input);
-        assert_eq!(truncate_tail(input, 64, 4), input);
+    fn middle_truncation_keeps_both_ends_and_names_what_it_dropped() {
+        let input = "first\nmmmmmmmm\nmiddle\nlast";
+
+        let shown = truncate_middle(input, 20, 10);
+
+        assert!(shown.starts_with("first"), "{shown}");
+        assert!(shown.ends_with("last"), "{shown}");
+        assert!(shown.contains("bytes elided"), "{shown}");
+        assert!(!shown.contains("middle"), "{shown}");
     }
 
     #[test]
-    fn head_truncation_slices_a_single_oversized_line() {
-        let output = truncate_head("0123456789", 4, 10);
-        assert_eq!(
-            output,
-            "0123\n[output truncated: showing 1 of 1 lines, 4 of 10 bytes]"
-        );
+    fn middle_truncation_leaves_a_payload_that_fits_untouched() {
+        let input = "a\nb\nc\n";
+
+        assert_eq!(truncate_middle(input, 64, 4), input);
     }
 
     #[test]
-    fn tail_truncation_slices_a_single_oversized_line_from_the_end() {
-        let output = truncate_tail("0123456789", 4, 10);
-        assert_eq!(
-            output,
-            "6789\n[output truncated: showing 1 of 1 lines, 4 of 10 bytes]"
-        );
+    fn middle_truncation_keeps_both_ends_of_a_single_long_line() {
+        let input = format!("{}{}", "a".repeat(50), "b".repeat(50));
+
+        let shown = truncate_middle(&input, 20, 10);
+
+        assert!(shown.starts_with("aaaaaaaaaa"), "{shown}");
+        assert!(shown.ends_with("bbbbbbbbbb"), "{shown}");
+    }
+
+    /// A budget too small for two line-ends must not emit only the notice.
+    #[test]
+    fn middle_truncation_with_a_one_line_budget_keeps_both_ends() {
+        let input = format!("{}\n{}", "a".repeat(50), "b".repeat(50));
+
+        let shown = truncate_middle(&input, 20, 1);
+
+        assert!(shown.starts_with("aaaaaaaaaa"), "{shown}");
+        assert!(shown.ends_with("bbbbbbbbbb"), "{shown}");
     }
 
     #[test]
-    fn oversized_line_truncation_preserves_utf8_boundaries() {
-        assert_eq!(
-            truncate_head("aéé", 2, 10),
-            "a\n[output truncated: showing 1 of 1 lines, 1 of 5 bytes]"
-        );
+    fn middle_truncation_never_splits_a_character() {
+        let input = format!("{}\n{}", "é".repeat(20), "λ".repeat(20));
+
+        let shown = truncate_middle(&input, 10, 10);
+
+        assert!(shown.starts_with("é"), "{shown}");
+        assert!(shown.ends_with("λ"), "{shown}");
+        assert!(!shown.contains('\u{fffd}'), "{shown}");
     }
 
     /// A window that stops early must say where to resume, in the file's own

@@ -3,7 +3,9 @@
 //! Kept apart from `config` so the one place that decides which instruction
 //! files a run loads is also the one place that names them.
 
-use std::{env, fs, path::Path};
+use std::{env, fs, io::ErrorKind, path::Path};
+
+use crate::output;
 
 /// A project instruction file folded into the system prompt. Named so the
 /// prompt and the `/help` summary read the same list and cannot drift.
@@ -111,10 +113,16 @@ You have no tools and no access to the repository. If the conversation does not
 contain something, it is not there — say it is unknown rather than guessing.";
 
 fn load_instruction(name: &'static str, cwd: &Path) -> Option<Instruction> {
-    Some(Instruction {
-        name,
-        body: load_file(&cwd.join(name))?,
-    })
+    match load_file(&cwd.join(name)) {
+        Ok(Some(body)) => Some(Instruction { name, body }),
+        Ok(None) => None,
+        // A file that is there but cannot be read must not disappear without a
+        // word: the model would run without instructions nobody asked to drop.
+        Err(reason) => {
+            output::warn(&format!("{name} not loaded: {reason}"));
+            None
+        }
+    }
 }
 
 /// Runtime facts the model cannot observe on its own. Without them it invents
@@ -149,13 +157,16 @@ fn tool_preamble(tool_names: &[&str]) -> String {
     )
 }
 
-fn load_file(path: &Path) -> Option<String> {
-    let content = fs::read_to_string(path).ok()?;
-    if content.trim().is_empty() {
-        None
-    } else {
-        Some(content)
-    }
+/// A missing file is the ordinary case and stays silent. A file that exists
+/// but cannot be read is an error with its path, so the caller can say why the
+/// instruction was dropped.
+fn load_file(path: &Path) -> Result<Option<String>, String> {
+    let content = match fs::read_to_string(path) {
+        Ok(content) => content,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("{}: {error}", path.display())),
+    };
+    Ok((!content.trim().is_empty()).then_some(content))
 }
 
 #[cfg(test)]
@@ -176,6 +187,27 @@ mod tests {
 
         assert!(prompt.starts_with("Your only tools are: read, bash"));
         assert!(prompt.contains("semble search"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A file that is there but cannot be read reports its path; only a
+    /// genuinely absent file is the ordinary case.
+    #[test]
+    fn an_unreadable_instruction_file_is_an_error() {
+        let dir = temp_dir("unreadable-instruction");
+        fs::create_dir(dir.join("AGENTS.md")).unwrap();
+
+        let error = load_file(&dir.join("AGENTS.md")).unwrap_err();
+
+        assert!(error.contains("AGENTS.md"), "{error}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_missing_instruction_file_is_not_an_error() {
+        let dir = temp_dir("missing-instruction");
+
+        assert_eq!(load_file(&dir.join("AGENTS.md")).unwrap(), None);
         let _ = fs::remove_dir_all(&dir);
     }
 

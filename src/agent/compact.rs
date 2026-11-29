@@ -366,7 +366,7 @@ fn render(messages: &[Message]) -> String {
                     // A failure is read for why it failed, and that is usually the
                     // ends: a build or test run whose verdict is the last line.
                     // Dropping both leaves the size of the mistake and no reason.
-                    both_ends(&result.content, QUOTE_BYTES)
+                    output::truncate_middle(&result.content, QUOTE_BYTES, output::DEFAULT_MAX_LINES)
                 } else {
                     format!("[{} bytes, elided]", result.content.len())
                 };
@@ -392,20 +392,6 @@ fn quoted(payload: &str) -> String {
         "{}… [{} bytes, elided]",
         output::truncate_at_char_boundary(payload, QUOTE_BYTES),
         payload.len()
-    )
-}
-
-/// The two ends of a payload too long to quote, half the budget each. A
-/// failure says what ran at the top and why it stopped at the bottom — a
-/// compiler and a test runner both put their verdict last — and the middle is
-/// the part the next conversation would never reread.
-fn both_ends(payload: &str, budget: usize) -> String {
-    let half = budget / 2;
-    let head = output::truncate_at_char_boundary(payload, half).trim_end();
-    let tail = output::truncate_tail_at_char_boundary(payload, half).trim_start();
-    format!(
-        "{head}\n[… {} bytes elided …]\n{tail}",
-        payload.len() - head.len() - tail.len()
     )
 }
 

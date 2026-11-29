@@ -12,7 +12,7 @@ use tokio::{
 };
 
 use crate::{
-    output::{DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, elide, truncate_head},
+    output::{DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, elide, truncate_middle},
     tools::AgentContext,
 };
 
@@ -23,6 +23,7 @@ const DEFAULT_TIMEOUT_SECS: u64 = 10;
 pub struct ElispTool;
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ElispInput {
     expression: String,
     timeout_secs: Option<u64>,
@@ -130,13 +131,13 @@ impl Tool for ElispTool {
                 stderr.trim()
             };
             return Ok(ToolResult {
-                content: truncate_head(message, DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES),
+                content: truncate_middle(message, DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES),
                 is_error: true,
             });
         }
 
         Ok(ToolResult {
-            content: truncate_head(
+            content: truncate_middle(
                 &decode_output(&output.stdout)?,
                 DEFAULT_MAX_BYTES,
                 DEFAULT_MAX_LINES,
@@ -149,6 +150,20 @@ impl Tool for ElispTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A misspelled field is not ignored: strictness here is what makes a bad
+    /// call a correction the model can act on.
+    #[test]
+    fn an_unknown_field_is_refused() {
+        let error = serde_json::from_value::<ElispInput>(json!({
+            "expression": "(+ 1 2)",
+            "expresion": "(+ 3 4)"
+        }))
+        .unwrap_err()
+        .to_string();
+
+        assert!(error.contains("unknown field `expresion`"), "{error}");
+    }
 
     #[test]
     fn transport_preserves_plain_lisp_without_shell_quoting() {

@@ -355,8 +355,12 @@ impl Agent {
         // Every call is recorded before any result: a result with no call above
         // it is a conversation the provider will reject.
         for tc in &tool_calls {
-            self.session
-                .push_tool_call(tc.id.clone(), tc.name.clone(), tc.arguments.clone())?;
+            self.session.push_tool_call(
+                tc.id.clone(),
+                tc.name.clone(),
+                tc.arguments.clone(),
+                tc.parse_error.clone(),
+            )?;
         }
 
         // A batch of several calls is one request from the model, not several

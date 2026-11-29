@@ -195,6 +195,7 @@ fn first_meaningful_line(content: &str) -> &str {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SkillInput {
     name: String,
 }
@@ -274,6 +275,19 @@ impl Tool for SkillTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A typo in a skill call is named rather than silently dropped.
+    #[test]
+    fn an_unknown_field_is_refused() {
+        let error = serde_json::from_value::<SkillInput>(serde_json::json!({
+            "name": "emacs",
+            "nmae": "other"
+        }))
+        .unwrap_err()
+        .to_string();
+
+        assert!(error.contains("unknown field `nmae`"), "{error}");
+    }
 
     fn project_dir(name: &str) -> PathBuf {
         crate::config::test_dir(name, Some(".oneloop/skills"))
