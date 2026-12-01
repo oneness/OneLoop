@@ -32,11 +32,11 @@ set -euo pipefail
 # limit at all. That page has no documented API, but it is server rendered, so
 # the table is read straight out of the HTML.
 #
-# The ten busiest rows are shown: free rows first when the page has any, because
-# they cost nothing, then the rest in descending order of requests per 5 hours,
-# which is what says how much traffic a model carries. The title says how many
-# rows the page had as well as how many are shown, so a trimmed table cannot be
-# mistaken for the whole of it.
+# Every free row is shown, followed by the five busiest priced rows. Free rows
+# lead because they cost nothing and report no limit; the rest are ranked by
+# requests per 5 hours, which is what says how much traffic a model carries. The
+# title says how many rows the page had as well as how many are shown, so a
+# trimmed table cannot be mistaken for the whole of it.
 #
 # Two current coding-agent boards follow. Terminal-Bench 4.1 is read from the
 # POST endpoint the leaderboard page calls itself; SWE-bench Pro's "Full HARD"
@@ -65,9 +65,9 @@ Terminal-Bench 4.1 and SWE-bench Pro. Prices and costs are US dollars.
   --limit N              how many models to show per list (default 15)
   --view day|week|month  window for the trending list (default week)
 
-The OpenCode table lists the ten busiest models of the Go plan — free models
-first, then the rest by descending requests per 5 hours — each with a bar drawn
-from that request count, and the title says how many the page had.
+The OpenCode table lists every free model of the Go plan, then the five
+busiest priced ones by requests per 5 hours, each with a bar drawn from that
+request count, and the title says how many the page had.
 
 The last two tables are current coding-agent boards: each shows the date,
 model, agent, reasoning effort and score. SWE-bench Pro's date is the entry's
@@ -79,9 +79,10 @@ limit=15
 view=week
 
 
-# How many rows the OpenCode table shows. A page with more models than this is
-# trimmed from the quiet end, so what is dropped is what nothing runs.
-go_limit=10
+# How many priced rows the OpenCode table shows, after every free row. A page
+# with more priced models than this is trimmed from the quiet end, so what is
+# dropped is what nothing runs.
+go_paid_limit=5
 
 # How wide the usage bar is, in cells.
 bar_width=20
@@ -429,15 +430,14 @@ parse_go_rows() {
   ' "$page"
 }
 
-# The free rows first, then the rest in descending order of requests per 5
-# hours, trimmed to the ten busiest. The bar is drawn against the largest
-# request count on the page — not of the rows kept — so a bar means the same
-# share whether or not the table was trimmed, and a free model takes the whole
-# bar because it has no limit.
+# Every free row, then the five busiest priced ones. The bar is drawn against
+# the largest request count on the page — not of the rows kept — so a bar means
+# the same share whether or not the table was trimmed, and a free model takes
+# the whole bar because it has no limit.
 build_go_rows() {
   local rows=$1
 
-  jq -nr --argjson go_limit "$go_limit" --argjson bar_width "$bar_width" \
+  jq -nr --argjson go_paid_limit "$go_paid_limit" --argjson bar_width "$bar_width" \
     --arg rows "$rows" '
     def record: split("\t") | {
       name: .[0],
@@ -451,8 +451,7 @@ build_go_rows() {
     | ($all | map(select(.free))) as $free
     | ($all | map(select(.free | not)) | sort_by(-.count)) as $paid
     | ($all | map(.count) | max // 0) as $max
-    | ($free + $paid) as $listed
-    | ($listed[0:$go_limit][])
+    | ($free + $paid[0:$go_paid_limit])[]
     | . as $row
     | (if $row.free then $bar_width
        elif $max == 0 then 0
@@ -720,11 +719,12 @@ print_table "Trending by tokens ($view)" \
 # number shown, so a change to its markup that loses rows shows up as a smaller
 # second number rather than as a shorter table — and a trimmed table says so.
 go_count=$(printf '%s' "$go_rows" | grep -c '[^[:space:]]' || true)
-go_shown=$(( go_count < go_limit ? go_count : go_limit ))
+go_table=$(build_go_rows "$go_rows")
+go_shown=$(printf '%s\n' "$go_table" | grep -c '[^[:space:]]' || true)
 
 print_table "OpenCode Go plan ($go_shown of $go_count)" \
   "$(printf 'MODEL\tREQ/5H\tMONTHLY\tUSAGE')" \
-  "$(build_go_rows "$go_rows")"
+  "$go_table"
 
 if [ -z "$go_rows" ]; then
   echo "note: the Go plan table could not be read from https://opencode.ai/console/go"

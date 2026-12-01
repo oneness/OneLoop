@@ -91,11 +91,9 @@ impl Agent {
         // Rotate before saying anything: the next prompt belongs to the new
         // file, and the old one is now fixed for the summarizer to read.
         self.clear_session()?;
-        output::step(&format!(
-            "context full — this message was not answered; fresh session ready, \
-             handoff being written: {}",
-            handoff_path.display()
-        ));
+        let (line, aside) = handoff_started_notice(self.session.path(), &handoff_path);
+        output::step(&line);
+        output::note(&aside);
 
         Ok(Some(job))
     }
@@ -291,6 +289,24 @@ fn log_api_call(
             "success": success,
         }),
     );
+}
+
+/// The two lines said when a full conversation rotates: what happened to the
+/// session the user can keep using, and how to reach the summary once the
+/// background job reports done. Pure so the wording is testable without a
+/// terminal, and named apart from the completion notice in `app`.
+fn handoff_started_notice(session: &Path, handoff: &Path) -> (String, String) {
+    (
+        format!(
+            "context full — this message was not answered; compacting in the background. \
+             Session cleared, new session: {}",
+            session.display()
+        ),
+        format!(
+            "we'll notify you when compaction is done; then use the handoff skill to load: {}",
+            handoff.display()
+        ),
+    )
 }
 
 /// The handoff beside the transcript it summarizes: `2026-04-20.jsonl`
@@ -632,6 +648,39 @@ mod tests {
         assert_eq!(
             handoff_path(Path::new("/p/.oneloop/sessions/2026-04-20-002.jsonl")),
             Path::new("/p/.oneloop/sessions/2026-04-20-002-handoff.md")
+        );
+    }
+
+    /// The turn that overflowed is not answered, but the REPL is not blocked:
+    /// the start notice names the fresh session the user can keep talking in.
+    #[test]
+    fn a_started_handoff_says_why_the_session_was_cleared_and_where_to_continue() {
+        let (line, _) = handoff_started_notice(
+            Path::new("/p/.oneloop/sessions/new.jsonl"),
+            Path::new("/p/.oneloop/sessions/old-handoff.md"),
+        );
+
+        assert!(
+            line.contains("compacting in the background")
+                && line.contains("Session cleared, new session: /p/.oneloop/sessions/new.jsonl"),
+            "{line}"
+        );
+    }
+
+    /// The handoff does not exist yet when this is printed, so the notice has
+    /// to promise the completion message and name the skill that reads it.
+    #[test]
+    fn a_started_handoff_points_to_the_skill_and_the_file_it_will_load() {
+        let (_, aside) = handoff_started_notice(
+            Path::new("/p/.oneloop/sessions/new.jsonl"),
+            Path::new("/p/.oneloop/sessions/old-handoff.md"),
+        );
+
+        assert!(
+            aside.contains("notify you when compaction is done")
+                && aside.contains("handoff skill")
+                && aside.contains("/p/.oneloop/sessions/old-handoff.md"),
+            "{aside}"
         );
     }
 

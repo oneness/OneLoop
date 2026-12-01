@@ -5,9 +5,11 @@ tools run, their results go back, and the loop ends when the model asks for
 nothing more. When the server says the context is full, the turn ends without
 answering that message: the session rotates at once so the next prompt is
 fresh, and the old conversation is summarized off the turn's path into a dated
-handoff file. Resend the message that overflowed. If the summarizer's model
-keeps failing, the handoff asks the REPL for a choice and the user picks one
-at the next prompt boundary.
+handoff file. Resend the message that overflowed. The notice says compaction is
+running in the background, names the fresh session file, and names the handoff the
+handoff skill reads when the completion notice arrives. If the summarizer's model
+keeps failing, the handoff asks the REPL for a choice and the user picks one at the
+next prompt boundary.
 <!-- module: app --> <!-- module: agent::turn --> <!-- module: agent::compact -->
 
 ## The flow
