@@ -38,13 +38,6 @@ set -euo pipefail
 # title says how many rows the page had as well as how many are shown, so a
 # trimmed table cannot be mistaken for the whole of it.
 #
-# Two current coding-agent boards follow. Terminal-Bench 4.1 is read from the
-# POST endpoint the leaderboard page calls itself; SWE-bench Pro's "Full HARD"
-# table comes from the server-rendered data embedded in Scale's page, which
-# also carries a creation date per entry. Both name an agent and a model
-# together, so the harness is part of the result. The old SWE-bench Verified
-# board is not used: its checked entries end in 2025 and it no longer
-# distinguishes frontier models. `--limit` sets how many rows each shows.
 #
 # The rankings return dated permaslugs such as
 # `openai/gpt-6-luna-20260922`, while the price catalogue keys on the bare
@@ -60,7 +53,7 @@ usage: ./model-trends [--limit N] [--view day|week|month]
 
 Show the trending and the most popular models on OpenRouter, each with its
 input price, output price and context window, then the OpenCode Go plan,
-Terminal-Bench 4.1 and SWE-bench Pro. Prices and costs are US dollars.
+Terminal-Bench 4.1. Prices and costs are US dollars.
 
   --limit N              how many models to show per list (default 15)
   --view day|week|month  window for the trending list (default week)
@@ -69,9 +62,6 @@ The OpenCode table lists every free model of the Go plan, then the five
 busiest priced ones by requests per 5 hours, each with a bar drawn from that
 request count, and the title says how many the page had.
 
-The last two tables are current coding-agent boards: each shows the date,
-model, agent, reasoning effort and score. SWE-bench Pro's date is the entry's
-creation date, which the page does not display in the table itself.
 EOF
 }
 
@@ -192,15 +182,6 @@ fetch_terminal_bench() {
     --header "User-Agent: OneLoop-model-trends" \
     --data '{"package":"terminal-bench/terminal-bench","name":"4-1-0"}' \
     "https://ofhuhcpkvzjlejydnvyd.supabase.co/functions/v1/leaderboard-read"
-}
-
-# SWE-bench Pro's comparison table is server-rendered HTML, so it is read with
-# an HTML Accept header like the Go plan page.
-fetch_swebench_pro() {
-  curl --fail --silent --show-error --location \
-    --header "Accept: text/html" \
-    --header "User-Agent: OneLoop-model-trends" \
-    "https://labs.scale.com/leaderboard/swe_bench_pro_public_v2"
 }
 
 # Trending: join the usage ranking against the price catalogue and emit one
@@ -504,39 +485,6 @@ build_terminal_bench_rows() {
   ' "$data"
 }
 
-# Scale's HARD table is rendered from a server-side React stream. The stream
-# carries each entry's `createdAt`, which the visible table does not show, so
-# the rows are read from that data rather than from the HTML cells. The label
-# reads "Model (Agent) effort" and is split into its three columns.
-parse_swebench_pro_rows() {
-  local page=$1
-
-  grep -oP '(?<=self\.__next_f\.push\(\[1,)("(?:[^"\\]|\\.)*")' "$page" \
-    | jq -r . \
-    | awk '
-        BEGIN { RS = "\"key\":\"hard\",\"label\":\"HARD\",\"entries\":" }
-        NR == 1 { next }
-        {
-          rest = substr($0, index($0, "["))
-          end = index(rest, "}]")
-          if (end == 0) next
-          printf "{\"entries\":%s}\n", substr(rest, 1, end + 1)
-        }
-      ' \
-    | jq -r '
-        def fixed2:
-          tostring as $s | ($s | split(".")) as $p
-          | if ($p | length) == 1 then $s + ".00"
-            elif (($p[1] | length) == 1) then $s + "0"
-            else $s end;
-
-        .entries[]
-        | .model as $label
-        | ($label | capture("^(?<m>[^\\(]+) \\((?<a>[^)]+)\\) (?<e>.+)$")) as $parts
-        | [.createdAt[0:10], $parts.m, $parts.a, $parts.e, (.score | fixed2)]
-        | @tsv
-      '
-}
 
 # Prices are quoted per token, which is awkward to read. Convert to US dollars
 # per million tokens, keeping enough decimals that a tenth-of-a-cent rate does
@@ -708,14 +656,6 @@ if fetch_terminal_bench >"$terminal_data" \
   : # the rows and the count are set above
 fi
 
-pro_rows=""
-pro_count=0
-if fetch_swebench_pro >"$pro_page" \
-  && all_pro_rows=$(parse_swebench_pro_rows "$pro_page"); then
-  pro_rows=$(printf '%s\n' "$all_pro_rows" | head -n "$limit")
-  pro_count=$(printf '%s\n' "$all_pro_rows" | grep -c '[^[:space:]]' || true)
-fi
-
 openrouter_header=$(printf 'MODEL ID\tIN ($/M)\tOUT ($/M)\tCTX (k)\tTOKENS (B)')
 
 print_table "Most Popular" \
@@ -750,17 +690,6 @@ print_table "Terminal-Bench 4.1 ($terminal_shown of $terminal_count rows)" \
 
 if [ -z "$terminal_rows" ]; then
   echo "note: the Terminal-Bench table could not be read from https://www.tbench.ai/leaderboard"
-  echo
-fi
-
-pro_shown=$(printf '%s' "$pro_rows" | grep -c '[^[:space:]]' || true)
-
-print_table "SWE-bench Pro - Full HARD ($pro_shown of $pro_count rows)" \
-  "$(printf 'DATE\tMODEL\tAGENT\tEFFORT\tSCORE')" \
-  "$pro_rows"
-
-if [ -z "$pro_rows" ]; then
-  echo "note: the SWE-bench Pro table could not be read from https://labs.scale.com/leaderboard/swe_bench_pro_public_v2"
   echo
 fi
 
