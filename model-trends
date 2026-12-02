@@ -358,7 +358,8 @@ build_most_popular_rows() {
 # holds the model name and two allowance cells: the requests per 5 hours and the
 # monthly usage limit, each carrying a value for the Go plan and then for the Go
 # Plus plan. The Go plan is the one reported, because it is the plan anyone can
-# buy, and a free model reports no limit at all.
+# buy, and a free model reports no limit at all. Rows the page collapses behind
+# "View all" are still part of the table, so they are read as well.
 #
 # The rows come out as TSV: name, requests per 5 hours, monthly usage, free
 # flag, and the request count as a number for ranking.
@@ -369,21 +370,31 @@ parse_go_rows() {
     # The Go plan value in one allowance cell. The cell carries a span per plan,
     # each with its own current value, so this takes the first value after the
     # Go marker and stops before the Go Plus span: a Go value that cannot be
-    # read must read as missing rather than fall through to the other plan.
-    function go_value(cell,   start, tail, plus, value) {
+    # read must read as missing rather than fall through to the other plan. Paid
+    # values sit in nested spans, so the tags in that segment are stripped
+    # before the value is read.
+    function go_value(cell,   start, tail, plus, fields, n) {
       start = index(cell, "data-plan=\"go\"")
       if (start == 0) return ""
 
       tail = substr(cell, start)
       plus = index(tail, "data-plan=\"go-plus\"")
-      if (plus > 0) tail = substr(tail, 1, plus - 1)
+      if (plus > 0) {
+        # Cut before the whole Go Plus span, not at its marker: stopping at the
+        # marker would leave half an opening tag behind when tags are stripped.
+        while (plus > 1 && substr(tail, plus, 1) != "<") plus--
+        tail = substr(tail, 1, plus - 1)
+      }
 
-      if (match(tail, /data-layer="current-value"[^>]*>[^<]*</) == 0) return ""
+      plus = index(tail, "data-layer=\"current-value\"")
+      if (plus == 0) return ""
+      tail = substr(tail, plus + length("data-layer=\"current-value\""))
+      sub(/^[^>]*>/, "", tail)
 
-      value = substr(tail, RSTART, RLENGTH)
-      sub(/^[^>]*>/, "", value)
-      sub(/<$/, "", value)
-      return value
+      gsub(/<[^>]*>/, "", tail)
+      gsub(/^[ \t\r\n]+/, "", tail)
+      n = split(tail, fields, /[ \t\r\n;]/)
+      return n > 0 ? fields[1] : ""
     }
 
     # A row starts at <tr, which is rare enough in the page to be a safe
