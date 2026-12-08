@@ -16,10 +16,15 @@ set -euo pipefail
 repo="oneness/OneLoop"
 bin_dir="${ONELOOP_BIN:-${HOME}/.local/bin}"
 
+# The asset suffix each release is built for. `uname -m` says `arm64` on
+# Apple Silicon, where the target triple says `aarch64`.
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) asset="x86_64-linux" ;;
+  Darwin-arm64) asset="aarch64-darwin" ;;
   *)
-    echo "no release for $(uname -s) $(uname -m); build from source instead" >&2
+    echo "no release for $(uname -s) $(uname -m);" \
+      "releases ship for Linux x86_64 and macOS arm64" >&2
+    echo "build from source instead: https://github.com/${repo}" >&2
     exit 1
     ;;
 esac
@@ -48,7 +53,8 @@ tar --extract --gzip --file "${tmp}/oneloop.tar.gz" --directory "${tmp}"
 
 mkdir -p "${bin_dir}"
 install -m 0755 "${tmp}/oneloop/oneloop" "${bin_dir}/oneloop"
-ln --symbolic --force oneloop "${bin_dir}/ol"
+# Short flags: macOS's `ln` has no `--symbolic`.
+ln -s -f oneloop "${bin_dir}/ol"
 
 echo "installed ${bin_dir}/oneloop (${version}) and ${bin_dir}/ol"
 case ":${PATH}:" in

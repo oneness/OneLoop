@@ -16,8 +16,9 @@ curl --fail --silent --show-error --location \
 ```
 
 That installs `oneloop` and its `ol` alias into `~/.local/bin`, and
-says so if that directory is not on `PATH`. From a checkout, `./ol`
-builds and runs the working tree, and `./ols` starts the pinned local
+says so if that directory is not on `PATH`. Releases are built for Linux
+x86_64 and macOS arm64; anywhere else, build from source. From a checkout,
+`./ol` builds and runs the working tree, and `./ols` starts the pinned local
 model server.
 
 # Contributing

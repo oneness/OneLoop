@@ -1,10 +1,14 @@
 name: release
 
-# A tag publishes. `./release` tags and pushes; this workflow builds and
-# uploads the binary to the tag's release.
+# A tag publishes. `./release` tags and pushes; this workflow builds one
+# binary per platform and uploads all of them to the tag's release.
+#
+# A manual dispatch builds the same artifacts and publishes nothing, so the
+# macOS leg can be tried before the tag that depends on it.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 # Reading is enough for the checks; only the release job writes.
 permissions:
@@ -19,21 +23,33 @@ jobs:
     name: check
     uses: ./.github/workflows/ci.yml
 
-  release:
-    name: release
+  build:
+    name: build ${{ matrix.asset }}
     needs: check
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # An old base image on purpose: the binary links the runner's glibc,
+          # so this is the oldest glibc a user may have.
+          - runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            asset: x86_64-linux
+          # The macOS label is arm64 today; `--target` says so anyway, so the
+          # asset keeps its promised name even if the runner label moves.
+          - runner: macos-latest
+            target: aarch64-apple-darwin
+            asset: aarch64-darwin
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
 
-      - uses: cachix/install-nix-action@v31
-
       # The tag names the release; the manifest names the binary. A release
       # whose tag and version disagree is wrong in a way nobody notices until
-      # someone has already downloaded it.
+      # someone has already downloaded it. A dispatched build has no tag, so
+      # there is nothing to compare.
       - name: tag matches Cargo.toml
+        if: github.ref_type == 'tag'
         run: |
           version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
           if [ "v${version}" != "${GITHUB_REF_NAME}" ]; then
@@ -41,24 +57,77 @@ jobs:
             exit 1
           fi
 
+      # `rust-toolchain.toml` is the one place the Rust version is written
+      # down, so it is read here rather than named again. rustup rather than
+      # the flake: the flake is Linux-only — it carries `ols` and the
+      # llama.cpp server — and one mechanism that works on both runners beats
+      # nix on one and rustup on the other. It also keeps the ELF interpreter
+      # on the runner's loader instead of a nix store path.
+      - name: toolchain
+        run: |
+          channel="$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml | head -1)"
+          test -n "${channel}" || { echo "no channel in rust-toolchain.toml" >&2; exit 1; }
+          rustup toolchain install "${channel}" --profile minimal --target "${{ matrix.target }}"
+
+      # `--target` puts the binary at a path that does not depend on the
+      # runner, so packaging is the same step on both platforms.
       - name: build
-        run: nix develop --command cargo build --release --locked
+        run: cargo build --release --locked --target ${{ matrix.target }}
 
       - name: package
         run: |
-          strip target/release/oneloop
+          set -euo pipefail
+          bin="target/${{ matrix.target }}/release/oneloop"
+          test -x "${bin}"
+          strip "${bin}"
           mkdir -p dist/oneloop
-          cp target/release/oneloop LICENSE README.md dist/oneloop/
+          cp "${bin}" LICENSE README.md dist/oneloop/
           tar --create --gzip \
-            --file "dist/oneloop-${GITHUB_REF_NAME}-x86_64-linux.tar.gz" \
+            --file "dist/oneloop-${GITHUB_REF_NAME}-${{ matrix.asset }}.tar.gz" \
             --directory dist oneloop
+
+      # The tarball is what users get, unpacked the way install.sh unpacks it.
+      # Running it here catches a layout the installer cannot read, and a
+      # macOS binary whose signature strip invalidated.
+      - name: smoke test
+        run: |
+          set -euo pipefail
+          out="$(mktemp -d)"
+          tar --extract --gzip \
+            --file "dist/oneloop-${GITHUB_REF_NAME}-${{ matrix.asset }}.tar.gz" \
+            --directory "${out}"
+          "${out}/oneloop/oneloop" --version
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oneloop-${{ matrix.asset }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: release
+    needs: build
+    # Only a tag writes. A dispatched run stops after the artifacts.
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: oneloop-*
+          merge-multiple: true
+          path: dist
 
       # Two steps rather than one, so a re-run after a packaging failure
       # attaches to the existing release instead of failing on "already exists".
       - name: release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # No checkout in this job, so `gh` is told which repository to write.
+          GH_REPO: ${{ github.repository }}
         run: |
+          ls -l dist
           gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1 \
             || gh release create "${GITHUB_REF_NAME}" \
                  --title "${GITHUB_REF_NAME}" --generate-notes
