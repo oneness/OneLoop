@@ -163,10 +163,7 @@ mod tests {
     #[test]
     fn report_is_a_well_formed_osc_7501_sequence() {
         let busy = report("working", "kat");
-        assert_eq!(
-            busy,
-            "\x1b]7501;state=working:app=oneloop:title=a2F0\x1b\\"
-        );
+        assert_eq!(busy, "\x1b]7501;state=working:app=oneloop:title=a2F0\x1b\\");
         assert!(busy.starts_with("\x1b]7501;"));
         assert!(busy.ends_with("\x1b\\"));
     }
