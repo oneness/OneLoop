@@ -1,14 +1,12 @@
 {
-  "default": "qwen",
+  "default": "kat",
   "providers": {
     "local": {
-      "base_url": "http://localhost:8080/v1",
+      "base_url": "http://127.0.0.1:10100/inference/v1",
       "models": {
-        "qwen": {
-          "id": "Qwen3.6-35B-A3B-Q4_K_M.gguf"
-        },
-        "glimmer": {
-          "id": "Muse-Glimmer-30B-Q4_K_M.gguf"
+        "kat": {
+          "id": "hf:Myric/KAT-Coder-V2.5-Dev-MTP-APEX-GGUF/KAT-Coder-V2.5-Dev-MTP-APEX-i-quality.gguf",
+          "context_window": 262144
         }
       }
     },

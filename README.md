@@ -18,8 +18,10 @@ curl --fail --silent --show-error --location \
 That installs `oneloop` and its `ol` alias into `~/.local/bin`, and
 says so if that directory is not on `PATH`. Releases are built for Linux
 x86_64 and macOS arm64; anywhere else, build from source. From a checkout,
-`./ol` builds and runs the working tree, and `./ols` starts the pinned local
-model server.
+`./ol` builds and runs the working tree, and `./ols` starts the local engine
+([Magnitude](https://magnitude.dev)) that serves the `kat` model on
+127.0.0.1:10100. Pull another model with `magnitude models pull`, and pick up
+GGUF files already on disk with `magnitude models folders add <path>`.
 
 # Contributing
 

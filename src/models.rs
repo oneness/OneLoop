@@ -162,7 +162,7 @@ impl ModelRegistry {
         }
     }
 
-    /// One group per provider — `local (qwen)`, `openrouter (flash, sonnet)` —
+    /// One group per provider — `local (kat)`, `openrouter (flash, sonnet)` —
     /// in catalog order, so each caller decides the layout for its own lines.
     pub fn by_provider(&self) -> Vec<String> {
         // Built provider by provider, so equal names are already adjacent.

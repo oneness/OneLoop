@@ -872,12 +872,12 @@ mod tests {
 
     #[test]
     fn interactive_prompt_names_the_active_model() {
-        assert_eq!(interactive_prompt("qwen", None), "(qwen)> ");
+        assert_eq!(interactive_prompt("kat", None), "(kat)> ");
     }
 
     #[test]
     fn interactive_prompt_shows_the_context_left() {
-        assert_eq!(interactive_prompt("qwen", Some(80)), "(qwen ~ 80%)> ");
+        assert_eq!(interactive_prompt("kat", Some(80)), "(kat ~ 80%)> ");
     }
 
     #[test]

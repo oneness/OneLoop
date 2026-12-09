@@ -75,20 +75,20 @@ mod tests {
 
     #[test]
     fn a_short_provider_list_stays_on_one_line() {
-        let groups = ["local (qwen)".to_string(), "openai (astra)".to_string()];
-        assert_eq!(packed(&groups), "local (qwen), openai (astra)");
+        let groups = ["local (kat)".to_string(), "openai (astra)".to_string()];
+        assert_eq!(packed(&groups), "local (kat), openai (astra)");
     }
 
     #[test]
     fn a_long_provider_list_wraps_under_the_value_column() {
         let groups = [
-            "local (qwen)".to_string(),
+            "local (kat)".to_string(),
             "openai (astra, luna)".to_string(),
             "opencode-go (deepseek-flash, meta-muse, mimo-flash)".to_string(),
             "openrouter (laguna, ling, nvidia)".to_string(),
         ];
         let expected = [
-            "local (qwen), openai (astra, luna),",
+            "local (kat), openai (astra, luna),",
             "           opencode-go (deepseek-flash, meta-muse, mimo-flash),",
             "           openrouter (laguna, ling, nvidia)",
         ]

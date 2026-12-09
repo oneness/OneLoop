@@ -59,10 +59,11 @@ jobs:
 
       # `rust-toolchain.toml` is the one place the Rust version is written
       # down, so it is read here rather than named again. rustup rather than
-      # the flake: the flake is Linux-only — it carries `ols` and the
-      # llama.cpp server — and one mechanism that works on both runners beats
-      # nix on one and rustup on the other. It also keeps the ELF interpreter
-      # on the runner's loader instead of a nix store path.
+      # the flake: the flake is Linux-only — it carries the Rust dev shell and
+      # `ols`, which starts the local engine installed outside Nix — and one
+      # mechanism that works on both runners beats nix on one and rustup on the
+      # other. It also keeps the ELF interpreter on the runner's loader instead
+      # of a nix store path.
       - name: toolchain
         run: |
           channel="$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml | head -1)"

@@ -2,25 +2,17 @@
   description = "oneloop - one loop, few tools: a provider-neutral coding agent";
 
   inputs = {
-    # One nixpkgs instance for the whole flake. The toolchain and llama.cpp
-    # then build against the same package set, and a single `nix flake update
-    # llama-cpp` moves both.
-    nixpkgs.follows = "llama-cpp/nixpkgs";
+    # Pinned to the revision the toolchain was last built against: bump it
+    # deliberately with `nix flake update nixpkgs`.
+    nixpkgs.url = "github:NixOS/nixpkgs/151fa4e8ddfdd8dd25d945ad94ed54a13de9f6e4";
     rust-overlay.url = "github:oxalica/rust-overlay";
     # rust-overlay builds its overlay against its own nixpkgs; point it at
     # ours so the flake resolves to a single instance.
     rust-overlay.inputs.nixpkgs.follows = "nixpkgs";
     flake-utils.url = "github:numtide/flake-utils";
-
-    # llama.cpp ships several builds a day. The lock file pins the exact
-    # server used by `ols`; update it deliberately with
-    # `nix flake update llama-cpp`.
-    llama-cpp.url = "github:ggml-org/llama.cpp";
   };
 
-  outputs = { nixpkgs, rust-overlay, flake-utils, llama-cpp, ... }:
-    # Linux only: `ols` runs llama-server, which needs a Vulkan backend, and
-    # nixpkgs has begun dropping x86_64-darwin support.
+  outputs = { nixpkgs, rust-overlay, flake-utils, ... }:
     flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" ] (system:
       let
         # Follows the overlay for whatever nixpkgs this flake locks, so the
@@ -29,8 +21,6 @@
         pkgs = import nixpkgs {
           inherit system overlays;
         };
-
-        lib = pkgs.lib;
 
         # The single source of truth for the Rust version.
         rustChannel =
@@ -43,11 +33,6 @@
         rustToolchain = pkgs.rust-bin.stable.${rustChannel}.default.override {
           extensions = [ "rust-src" ];
         };
-
-        # Provide both backends; ols picks at runtime via ONELOOP_BACKEND
-        llamaServerVulkan = llama-cpp.packages.${system}.vulkan;
-        llamaServerRocm = lib.optionalAttrs (system == "x86_64-linux")
-          llama-cpp.packages.${system}.rocm;
       in
       {
         devShells.default = pkgs.mkShell {
@@ -56,11 +41,6 @@
             pkg-config
             openssl
             git
-
-            # `./check-updates` compares the pinned llama.cpp revision and
-            # model against upstream, and needs both of these.
-            curl
-            jq
           ];
 
           shellHook = ''
@@ -78,19 +58,10 @@
               echo "  cargo test"
               echo "  cargo run"
               echo ""
-              echo "Backends:"
-              echo "  ols qwen-coder-7b         # Vulkan (default)"
-              echo "  ONELOOP_BACKEND=rocm ols qwen-coder-7b  # ROCm for AMD GPU"
+              echo "Local engine: ./ols starts Magnitude on 127.0.0.1:10100"
               echo ""
             fi
           '';
-        };
-
-        # OneLoop talks to inference over HTTP, so building llama.cpp must not
-        # gate the ordinary Rust development shell.
-        packages = {
-          llama-server-vulkan = llamaServerVulkan;
-          llama-server-rocm = llamaServerRocm;
         };
       }
     );

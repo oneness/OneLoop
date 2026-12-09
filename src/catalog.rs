@@ -260,12 +260,11 @@ mod tests {
         // The template is compiled in, so a mistake here is a build-time bug
         // that would fail the first run — not something a user can cause.
         let catalog = template();
-        assert_eq!(catalog.active, "qwen");
+        assert_eq!(catalog.active, "kat");
         assert_eq!(
             catalog.aliases(),
             vec![
-                "glimmer",
-                "qwen",
+                "kat",
                 "luna",
                 "deepseek-flash",
                 "meta-muse",

@@ -162,10 +162,10 @@ mod tests {
     /// first, base64 `title`, and the ST terminator.
     #[test]
     fn report_is_a_well_formed_osc_7501_sequence() {
-        let busy = report("working", "qwen");
+        let busy = report("working", "kat");
         assert_eq!(
             busy,
-            "\x1b]7501;state=working:app=oneloop:title=cXdlbg==\x1b\\"
+            "\x1b]7501;state=working:app=oneloop:title=a2F0\x1b\\"
         );
         assert!(busy.starts_with("\x1b]7501;"));
         assert!(busy.ends_with("\x1b\\"));
@@ -186,11 +186,11 @@ mod tests {
     #[test]
     fn a_turn_toggles_the_verb_and_keeps_the_title() {
         let mut state = State::default();
-        state.set_title("qwen");
+        state.set_title("kat");
         assert!(state.render().contains("state=idle"));
         state.begin_turn(None);
         assert!(state.render().contains("state=working"));
-        assert!(state.render().contains(":title=cXdlbg=="));
+        assert!(state.render().contains(":title=a2F0"));
         state.end_turn();
         assert!(state.render().contains("state=idle"));
     }
@@ -200,8 +200,8 @@ mod tests {
     #[test]
     fn repeating_the_active_alias_is_not_a_change() {
         let mut state = State::default();
-        assert!(state.set_title("qwen"));
-        assert!(!state.set_title("qwen"));
+        assert!(state.set_title("kat"));
+        assert!(!state.set_title("kat"));
         assert!(state.set_title("flash"));
     }
 
@@ -211,7 +211,7 @@ mod tests {
     #[test]
     fn a_model_change_during_a_turn_is_named_on_idle() {
         let mut state = State::default();
-        state.set_title("qwen");
+        state.set_title("kat");
         state.begin_turn(None);
         state.set_title("flash");
         assert!(state.render().contains(&STANDARD.encode("flash")));
@@ -225,11 +225,11 @@ mod tests {
     #[test]
     fn a_named_turn_borrows_the_title_and_returns_it() {
         let mut state = State::default();
-        state.set_title("qwen");
+        state.set_title("kat");
         state.begin_turn(Some("claude"));
         assert!(state.render().contains(&STANDARD.encode("claude")));
         state.end_turn();
-        assert!(state.render().contains(&STANDARD.encode("qwen")));
+        assert!(state.render().contains(&STANDARD.encode("kat")));
         assert!(state.borrowed_title.is_none());
     }
 }

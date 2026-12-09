@@ -289,7 +289,7 @@ pub fn is_retryable(error: &anyhow::Error) -> bool {
 /// outside it settles nothing: a gateway restates its error *type* there
 /// (`invalid_request_error`) on every 400 it sends, so an unrecognised code is
 /// discarded rather than read as "not this", and the message decides. Every
-/// server words that message differently — llama.cpp "exceeds the available
+/// server words that message differently — Magnitude "exceeds the available
 /// context size", OpenAI "maximum context length", Anthropic "prompt is too
 /// long" — so a short list of phrasings reads it, which also covers the servers
 /// that send no code at all (OpenRouter sends a number). Either way the status

@@ -1,7 +1,7 @@
 //! OpenAI Chat Completions for local and hosted API-key providers.
 //!
-//! A local llama-server and a hosted provider differ only by URL, model id,
-//! and whether a key is required, so one module serves both.
+//! A local engine (Magnitude) and a hosted provider differ only by URL, model
+//! id, and whether a key is required, so one module serves both.
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
