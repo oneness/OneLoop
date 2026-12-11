@@ -111,13 +111,10 @@ where
 /// What one request came back with. A refusal is not an answer, and a
 /// conversation that outgrew its window is the one refusal the loop can cure.
 enum Attempt {
-    /// The response and the wait from just before the request was assembled to
-    /// the whole response being in hand. Kept together so the caller can print
-    /// the timing after the answer rather than before it.
-    Answered {
-        response: ProviderResponse,
-        took: Duration,
-    },
+    /// The response, once it is whole. The turn keeps its own clock, so a
+    /// request does not report its share of the wait: with tools in the way it
+    /// is not the wait the user sat through.
+    Answered(ProviderResponse),
     Overflow,
     Refused,
 }
@@ -167,12 +164,17 @@ impl Agent {
         // for every round trip in it.
         let mut announced = false;
 
+        // One clock for the turn's one timing line. A turn with tools is
+        // several requests, and none of them is the wait the user sat through —
+        // the whole turn is.
+        let turn_start = Instant::now();
+
         // An overflow ends the turn: the session is rotated before this
         // returns, so the user can put the next prompt into a fresh one while
         // the old conversation is summarized in the background.
         loop {
-            let (response, took) = match self.request(&mut active_model, &mut announced).await? {
-                Attempt::Answered { response, took } => (response, took),
+            let response = match self.request(&mut active_model, &mut announced).await? {
+                Attempt::Answered(response) => response,
 
                 Attempt::Overflow => {
                     let Some(job) = self.begin_handoff()? else {
@@ -189,15 +191,22 @@ impl Agent {
             };
 
             self.keep(&response)?;
-            // The answer is out before the line about it: stdout and stderr can
-            // interleave, and a timing line above the answer reads as part of it.
-            output::tick(&format!("response in {}", output::elapsed(took)));
 
-            if !continues(&response) {
-                break;
+            if continues(&response) {
+                self.execute_tool_calls(response.tool_calls).await?;
+                continue;
             }
 
-            self.execute_tool_calls(response.tool_calls).await?;
+            // The answer is out before the line about it: stdout and stderr can
+            // interleave, and a timing line above the answer reads as part of
+            // it. One line per turn, and only when its tools are done: the
+            // number is everything the user waited — assembly, every request,
+            // every tool — not the last response's share of it.
+            output::tick(&format!(
+                "response in {}",
+                output::elapsed(turn_start.elapsed())
+            ));
+            break;
         }
 
         Ok(TurnOutcome::Finished)
@@ -285,11 +294,6 @@ impl Agent {
             }
         };
         spinner.stop();
-        // The clock started before the request was assembled, so this is the
-        // wait the prompt actually saw: assembly, retries, fallback, and the
-        // whole response, not just the wire time. The caller prints it after
-        // the answer.
-        let took = api_start.elapsed();
 
         // `active` was just set to the model that answered, which may differ
         // from the one requested after a fallback.
@@ -306,7 +310,7 @@ impl Agent {
         // prefers it over the estimate until the session moves on.
         self.last_input_tokens = response.input_tokens;
 
-        Ok(Attempt::Answered { response, took })
+        Ok(Attempt::Answered(response))
     }
 
     /// Writes one response into the transcript and, when it has words, onto

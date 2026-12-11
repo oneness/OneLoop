@@ -5,11 +5,17 @@ tools run, their results go back, and the loop ends when the model asks for
 nothing more. When the server says the context is full, the turn ends without
 answering that message: the session rotates at once so the next prompt is
 fresh, and the old conversation is summarized off the turn's path into a dated
-handoff file. Resend the message that overflowed. The notice says compaction is
-running in the background, names the fresh session file, and names the handoff the
-handoff skill reads when the completion notice arrives. If the summarizer's model
-keeps failing, the handoff asks the REPL for a choice and the user picks one at the
-next prompt boundary.
+handoff file. Resend the message that overflowed. The notice names the fresh
+session file and the handoff to come; the mode line says the model's alias and
+`compacting...` until the summarizer finishes, then `idle`. A compaction names
+the model it started under, so it keeps that name if `/model` moves the prompt
+elsewhere — the two are separate pairs, and the line shows both while you keep
+working. A plain terminal, which has no mode line, gets that outcome as one
+line at its next prompt. If
+the summarizer's model keeps failing, the handoff asks the REPL for a choice
+and the user picks one at the next prompt boundary. A summary that never
+happens at all says `handoff failed...` on the mode line instead, and the file
+it still writes holds the reason and the transcript the failure left intact.
 <!-- module: app --> <!-- module: agent::turn --> <!-- module: agent::compact -->
 
 ## The flow
@@ -42,7 +48,7 @@ next prompt boundary.
 | background   |              |                            |
 +------+-------+   results go back to turn <----------------+
        |
-       | writes handoff; notice at next prompt
+       | writes handoff; mode line: `<model>: compacting`, then idle or failed
        v
 +------------------------------------------------------------------+
 | files        sessions/*.jsonl, metrics ledger, *-handoff.md       |

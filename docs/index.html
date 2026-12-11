@@ -401,7 +401,8 @@
       write     → &lt;date&gt;-handoff.md beside the transcript it summarizes
     </div>
     <p class="big" style="margin-top: 20px; font-size: 16px;">The transcript is never deleted — only moved out of the window.<br>The handoff names it, and the model can read it if you ask.<br>A one-shot writes no transcript, so it reports the overflow and stops.</p>
-    <p class="big" style="margin-top: 16px; font-size: 16px;">That message is not answered — resend it in the fresh session.<br>The first notice says compaction is running in the background and names the new session and the handoff to come.<br>When it is ready, a line says where it landed; use the handoff skill to load it.<br>If its model keeps failing, you pick another at the next prompt.<br>If it fails, the notice names the transcript that is still there.</p>
+    <p class="big" style="margin-top: 16px; font-size: 16px;">That message is not answered — resend it in the fresh session.<br>The first notice names the new session and the handoff to come.<br>The mode line names the model the compaction started under and says <code>compacting...</code> while the summarizer works — that name stays even after <code>/model</code> moves you elsewhere, and both models show their own word at once — and <code>idle</code> when it is done.<br>A summary that never happens turns that same element red — <code>handoff failed...</code> — and writes the reason into the handoff file, which still names the transcript.</p>
+    <p class="big" style="margin-top: 16px; font-size: 16px;">A plain terminal, which has no mode line, gets the outcome as one line at its next prompt instead.<br>Then use the handoff skill to load the file.<br>If its model keeps failing, you pick another at the next prompt.</p>
   </div>
 </section>
 

@@ -106,19 +106,53 @@ impl HandoffJob {
         &self.history
     }
 
+    /// The file this job writes, known before it runs because it is written
+    /// either way — a terminal reporting the outcome can name it without
+    /// waiting for one.
+    pub(crate) fn file(&self) -> &Path {
+        &self.handoff_path
+    }
+
+    /// The alias the summarizer was asked to use: the model the conversation
+    /// belonged to when it rotated. The status line names the job under this,
+    /// which is why it is read from the job rather than from the registry —
+    /// the prompt may be on another model by the time anyone looks.
+    pub(crate) fn model(&self) -> &str {
+        &self.model
+    }
+
     /// Summarizes the captured conversation and writes the handoff file.
-    /// Returns the path so the caller can name it in the completion notice.
-    pub(crate) async fn write(self, fallbacks: &FallbackRequests) -> Result<PathBuf> {
+    ///
+    /// A summary that never arrives still writes one: the file is the single
+    /// artifact the handoff skill reads, so a failure has to say why and name
+    /// the transcript — that is what lets a later session report the failed
+    /// compaction and reconstruct from the conversation itself. The error is
+    /// returned as well, because the status line reports it where the user is
+    /// already looking.
+    pub(crate) async fn write(self, fallbacks: &FallbackRequests) -> Result<()> {
         let started = Instant::now();
         let before = Size {
             messages: self.messages.len(),
             tokens: metrics::estimate_tokens(&self.messages, self.system_prompt_chars),
         };
         let mut requests = 0;
+
         let summary = match self.summarize(&mut requests, fallbacks).await {
             Ok(summary) => summary,
             Err(e) => {
-                log_compact(&self.metrics, started, before, requests, false);
+                let reason = format!("{e:#}");
+                let body = failed_briefing(&reason, &self.history);
+                // The summarizer's error is the one worth returning: a file
+                // that also could not be written is already in the ledger.
+                let _ = write_handoff(
+                    &self.handoff_path,
+                    &body,
+                    &self.metrics,
+                    started,
+                    before,
+                    requests,
+                    Some(&reason),
+                );
                 return Err(e);
             }
         };
@@ -131,6 +165,7 @@ impl HandoffJob {
             started,
             before,
             requests,
+            None,
         )
     }
 
@@ -229,7 +264,10 @@ impl HandoffJob {
 
 /// Puts the handoff beside the transcript and costs the whole operation,
 /// success or failure. Split from [`HandoffJob::write`] so the file itself can
-/// be tested without a provider to produce the summary.
+/// be tested without a provider to produce the summary. `reason` is what the
+/// summary failed with — and when the summary was fine and the write was not,
+/// the write error is used instead, because `success:false` with no reason
+/// explains nothing.
 fn write_handoff(
     path: &Path,
     body: &str,
@@ -237,23 +275,31 @@ fn write_handoff(
     started: Instant,
     before: Size,
     requests: usize,
-) -> Result<PathBuf> {
-    if let Err(e) = fs::write(path, body)
-        .with_context(|| format!("failed to write handoff file: {}", path.display()))
-    {
-        log_compact(metrics, started, before, requests, false);
-        return Err(e);
-    }
-    log_compact(metrics, started, before, requests, true);
-    Ok(path.to_path_buf())
+    reason: Option<&str>,
+) -> Result<()> {
+    let written = fs::write(path, body)
+        .with_context(|| format!("failed to write handoff file: {}", path.display()));
+    // A write that failed is a failed handoff too, and the ledger line is the
+    // only place left to say why: the file it could not write is not there.
+    let write_error = written.as_ref().err().map(|e| format!("{e:#}"));
+    let logged = reason.or(write_error.as_deref());
+    log_compact(metrics, started, before, requests, logged.is_none(), logged);
+    written
 }
 
-/// One `compact` line: what the background operation cost, and the size of
-/// the conversation it took away. There is no "after" size: the session had
-/// already rotated when this is written, and the handoff is a file rather
-/// than a conversation. The requests are `api_call` lines with a `summarize`
-/// purpose.
-fn log_compact(metrics: &Metrics, started: Instant, before: Size, requests: usize, success: bool) {
+/// One `compact` line: what the background operation cost, the size of the
+/// conversation it took away, and — when it failed — why. There is no "after"
+/// size: the session had already rotated when this is written, and the handoff
+/// is a file rather than a conversation. The requests are `api_call` lines with
+/// a `summarize` purpose.
+fn log_compact(
+    metrics: &Metrics,
+    started: Instant,
+    before: Size,
+    requests: usize,
+    success: bool,
+    reason: Option<&str>,
+) {
     metrics.log(
         "compact",
         json!({
@@ -262,6 +308,7 @@ fn log_compact(metrics: &Metrics, started: Instant, before: Size, requests: usiz
             "messages_before": before.messages,
             "tokens_before": before.tokens,
             "success": success,
+            "reason": reason,
         }),
     );
 }
@@ -292,9 +339,10 @@ fn log_api_call(
 }
 
 /// The two lines said when a full conversation rotates: what happened to the
-/// session the user can keep using, and how to reach the summary once the
-/// background job reports done. Pure so the wording is testable without a
-/// terminal, and named apart from the completion notice in `app`.
+/// session the user can keep using, and how to reach the summary once it is
+/// done. Completion is reported either way — the status line under comint, one
+/// line at the next prompt everywhere else — so the wording promises neither
+/// one in particular. Pure so the wording is testable without a terminal.
 fn handoff_started_notice(session: &Path, handoff: &Path) -> (String, String) {
     (
         format!(
@@ -446,6 +494,20 @@ fn briefing(summary: &str, history: Option<&Path>) -> String {
     format!(
         "{}\n\n---\nRead the full earlier transcript if a detail is missing: {}",
         summary.trim(),
+        history.display()
+    )
+}
+
+/// What a handoff that never got a summary opens with. The handoff skill reads
+/// the file expecting a summary, so the first line has to deny being one: the
+/// reason and the transcript are then what the next session has to work from.
+fn failed_briefing(reason: &str, history: &Path) -> String {
+    format!(
+        "# Handoff — failed\n\n\
+         This is not a summary: the conversation could not be summarized.\n\n\
+         {reason}\n\n\
+         ---\n\
+         Nothing was deleted. Read the conversation itself: {}",
         history.display()
     )
 }
@@ -733,7 +795,14 @@ mod tests {
         let agent =
             Agent::from_spec(AgentSpec::coding(&dir).unwrap(), Arc::new(registry())).unwrap();
 
-        log_compact(&agent.metrics, Instant::now(), size(9, 1_206_482), 1, true);
+        log_compact(
+            &agent.metrics,
+            Instant::now(),
+            size(9, 1_206_482),
+            1,
+            true,
+            None,
+        );
 
         let body = ledger(&dir);
         assert!(
@@ -752,7 +821,14 @@ mod tests {
         let agent =
             Agent::from_spec(AgentSpec::coding(&dir).unwrap(), Arc::new(registry())).unwrap();
 
-        log_compact(&agent.metrics, Instant::now(), size(9, 1_206_482), 1, true);
+        log_compact(
+            &agent.metrics,
+            Instant::now(),
+            size(9, 1_206_482),
+            1,
+            true,
+            None,
+        );
 
         let body = ledger(&dir);
         assert!(body.contains(r#""messages_before":9"#), "{body}");
@@ -770,7 +846,7 @@ mod tests {
         let agent =
             Agent::from_spec(AgentSpec::coding(&dir).unwrap(), Arc::new(registry())).unwrap();
 
-        log_compact(&agent.metrics, Instant::now(), size(9, 100), 3, true);
+        log_compact(&agent.metrics, Instant::now(), size(9, 100), 3, true, None);
 
         let body = ledger(&dir);
         assert!(body.contains(r#""requests":3"#), "{body}");
@@ -832,10 +908,75 @@ mod tests {
         let path = handoff_path(agent.session.path());
         let body = "# Handoff\n\nA summary of the conversation.";
 
-        write_handoff(&path, body, &agent.metrics, Instant::now(), size(9, 100), 1).unwrap();
+        write_handoff(
+            &path,
+            body,
+            &agent.metrics,
+            Instant::now(),
+            size(9, 100),
+            1,
+            None,
+        )
+        .unwrap();
 
         assert_eq!(fs::read_to_string(&path).unwrap(), body);
         assert!(ledger(&dir).contains(r#""success":true"#));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A summary that never arrives still leaves the file the handoff skill
+    /// reads, and the first thing it has to say is that it is not a summary —
+    /// otherwise a failed compaction reads as a thin one.
+    #[test]
+    fn a_failed_handoff_writes_the_reason_and_where_the_conversation_still_is() {
+        let dir = project_dir("handoff-failed-write");
+        let agent =
+            Agent::from_spec(AgentSpec::coding(&dir).unwrap(), Arc::new(registry())).unwrap();
+        let path = handoff_path(agent.session.path());
+        let history = Path::new("/p/.oneloop/sessions/2026-04-20.jsonl");
+        let body = failed_briefing("the summarizer returned nothing", history);
+
+        write_handoff(
+            &path,
+            &body,
+            &agent.metrics,
+            Instant::now(),
+            size(9, 100),
+            1,
+            Some("the summarizer returned nothing"),
+        )
+        .unwrap();
+
+        let written = fs::read_to_string(&path).unwrap();
+        assert!(written.starts_with("# Handoff — failed\n"), "{written}");
+        assert!(written.contains("This is not a summary"), "{written}");
+        assert!(
+            written.contains(history.display().to_string().as_str()),
+            "{written}"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The ledger has to explain a failed handoff on its own: the numbers say
+    /// how far it got, and only the reason says why it stopped.
+    #[test]
+    fn a_failed_handoff_records_its_reason_in_the_ledger() {
+        let dir = project_dir("handoff-failed-ledger");
+        let agent =
+            Agent::from_spec(AgentSpec::coding(&dir).unwrap(), Arc::new(registry())).unwrap();
+
+        log_compact(
+            &agent.metrics,
+            Instant::now(),
+            size(9, 100),
+            1,
+            false,
+            Some("the summarizer returned nothing"),
+        );
+
+        let body = ledger(&dir);
+        assert!(body.contains(r#""success":false"#), "{body}");
+        assert!(body.contains("the summarizer returned nothing"), "{body}");
         let _ = fs::remove_dir_all(&dir);
     }
 }

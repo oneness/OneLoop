@@ -19,21 +19,32 @@ use crate::agent::{Agent, HandoffJob, TurnOutcome};
 use crate::config;
 use crate::models::{FallbackRequest, FallbackRequests, ModelRegistry};
 use crate::output;
+use crate::status;
 use crate::tools::bash;
 
 /// A `!` command runs for the user, with Ctrl+C in reach, so it gets a longer
 /// leash than a tool call's 30 seconds.
 const BASH_TIMEOUT_SECS: u64 = 300;
 
-/// What a background handoff reports back to the REPL. The transcript travels
-/// with the result: on failure it is the only file the user still has.
-struct HandoffNotice {
-    transcript: PathBuf,
-    result: Result<PathBuf>,
+/// What a finished handoff reports to a terminal that has no mode line: the
+/// file that is ready, or the reason there is none plus the conversation still
+/// on disk. The glyph differs, so the variant does too.
+enum HandoffDone {
+    Ready(String),
+    Failed(String),
 }
 
-/// Where background handoffs report back to the REPL.
-type HandoffNotices = mpsc::UnboundedSender<HandoffNotice>;
+/// Where a finished handoff reports back. Only a plain terminal is told; under
+/// comint the status line already said so, and a line there would land in a
+/// draft the user is still typing.
+type HandoffNotices = mpsc::UnboundedSender<HandoffDone>;
+
+/// The two paths a finished handoff names, read before the job is moved onto
+/// its task.
+struct HandoffPaths {
+    file: PathBuf,
+    transcript: PathBuf,
+}
 
 /// How the process was asked to run. The one-shot variant is stateless by
 /// definition: it exists only because a prompt was given on the command line
@@ -604,44 +615,62 @@ fn assemble(cwd: &Path, run: &Run) -> Result<AgentSpec> {
     })
 }
 
-/// Reports a finished handoff where the user will see it, without writing
-/// into a line they are still typing.
-fn report_handoff(notice: HandoffNotice) {
-    match &notice.result {
-        Ok(path) => output::tick(&format!("handoff ready: {}", path.display())),
-        Err(e) => output::fail(&handoff_failure(&notice, e)),
+/// Runs the summarizer off the turn's path. The status line names the job under
+/// the model it started with, goes to `compacting` before the task starts and to
+/// `idle` or `failed` when it finishes, and a failure is also written into the
+/// handoff file it left behind. Under comint that status line is the whole
+/// notification; a plain terminal has no mode line, so it gets one line at the
+/// next prompt instead. The handle stays here so exit waits for a handoff
+/// already under way instead of cancelling it mid-write.
+fn spawn_handoff(
+    job: HandoffJob,
+    fallbacks: &FallbackRequests,
+    running: &mut JoinSet<()>,
+    notices: &HandoffNotices,
+) {
+    status::compacting(job.model());
+    let fallbacks = fallbacks.clone();
+    let notices = notices.clone();
+    running.spawn(async move {
+        // Read where they are used: a comint run reports through the status
+        // line and would discard both.
+        let paths = (!output::comint()).then(|| HandoffPaths {
+            file: job.file().to_path_buf(),
+            transcript: job.transcript().to_path_buf(),
+        });
+        let result = job.write(&fallbacks).await;
+        if result.is_err() {
+            status::failed();
+        } else {
+            status::idle();
+        }
+        if let Some(paths) = paths {
+            let _ = notices.send(handoff_done(&paths, &result));
+        }
+    });
+}
+
+/// What a terminal is told when a handoff finishes. Both lines name a file the
+/// user can open now: the handoff on success, the conversation itself on
+/// failure, because that is the one still worth reading. Pure so the wording is
+/// reachable from a test without a terminal.
+fn handoff_done(paths: &HandoffPaths, result: &Result<()>) -> HandoffDone {
+    match result {
+        Ok(()) => HandoffDone::Ready(format!("handoff ready: {}", paths.file.display())),
+        Err(e) => HandoffDone::Failed(format!(
+            "handoff failed: {e:#}; the conversation is still at {}",
+            paths.transcript.display()
+        )),
     }
 }
 
-/// Both the reason and the transcript belong in a failure line: summarization
-/// failed, but the conversation itself was never deleted. A function so the
-/// wording is reachable from a test without a terminal.
-fn handoff_failure(notice: &HandoffNotice, error: &anyhow::Error) -> String {
-    format!(
-        "handoff failed: {error:#}; the conversation is still at {}",
-        notice.transcript.display()
-    )
-}
-
-/// Runs the summarizer off the turn's path. The channel, not the terminal,
-/// carries the outcome; the REPL prints it at the next prompt boundary. The
-/// handle stays here so exit waits for a handoff already under way instead of
-/// cancelling it mid-write.
-fn spawn_handoff(
-    job: HandoffJob,
-    notices: &HandoffNotices,
-    fallbacks: &FallbackRequests,
-    running: &mut JoinSet<()>,
-) {
-    let tx = notices.clone();
-    let fallbacks = fallbacks.clone();
-    let transcript = job.transcript().to_path_buf();
-    running.spawn(async move {
-        let _ = tx.send(HandoffNotice {
-            transcript,
-            result: job.write(&fallbacks).await,
-        });
-    });
+/// Prints a finished handoff at a prompt boundary, where a terminal can take a
+/// line without cutting into what the user is typing.
+fn report_handoff(done: HandoffDone) {
+    match done {
+        HandoffDone::Ready(line) => output::tick(&line),
+        HandoffDone::Failed(line) => output::fail(&line),
+    }
 }
 
 /// Ask the user which model should answer a background retry. This runs at a
@@ -655,8 +684,9 @@ async fn answer_fallback(agent: &Agent, request: FallbackRequest) {
             let _ = request.reply.send(alias);
         }
         Err(e) => {
-            // The waiting handoff sees the closed reply and reports the
-            // failure at a later boundary.
+            // The waiting handoff sees the closed reply, so it fails the way a
+            // dead model would: the status line says `handoff failed`, and the
+            // file and the ledger carry the reason.
             output::fail(&format!("{e:#}"));
         }
     }
@@ -676,19 +706,19 @@ async fn run_interactive(agent: &mut Agent) -> Result<()> {
     // buffer and locks up the prompt on long pastes.
     let mut editor = Editor::<ReplHelper, DefaultHistory>::new()?;
     editor.set_helper(Some(ReplHelper));
-    let (handoff_tx, mut handoff_rx) = mpsc::unbounded_channel();
     let (fallback_tx, mut fallback_rx) = mpsc::unbounded_channel();
+    let (notice_tx, mut notice_rx) = mpsc::unbounded_channel();
     let mut running = JoinSet::new();
 
     loop {
-        // A background handoff may need the user to pick a model. Both the
-        // picker and the notices go here, before `readline`, so neither writes
-        // into a draft the user is typing and stdin is free for the picker.
+        // A background handoff may need the user to pick a model, and a plain
+        // terminal needs the line that says how it went. Both go here, before
+        // `readline`, so neither writes into a draft and stdin is free.
         while let Ok(request) = fallback_rx.try_recv() {
             answer_fallback(agent, request).await;
         }
-        while let Ok(notice) = handoff_rx.try_recv() {
-            report_handoff(notice);
+        while let Ok(done) = notice_rx.try_recv() {
+            report_handoff(done);
         }
 
         // Re-read per turn: `/clear` empties the session and `/model`
@@ -715,9 +745,9 @@ async fn run_interactive(agent: &mut Agent) -> Result<()> {
                 agent,
                 prompt,
                 Some(alias),
-                &handoff_tx,
                 &fallback_tx,
                 &mut running,
+                &notice_tx,
             )
             .await;
             eprintln!();
@@ -734,17 +764,19 @@ async fn run_interactive(agent: &mut Agent) -> Result<()> {
             continue;
         };
 
-        run_interactive_turn(agent, prompt, None, &handoff_tx, &fallback_tx, &mut running).await;
+        run_interactive_turn(agent, prompt, None, &fallback_tx, &mut running, &notice_tx).await;
         eprintln!();
     }
 
     // Leaving the REPL must not cut a summarizer short. Close the choice
     // channel first, so a handoff waiting on the picker is released rather
-    // than deadlocking the join; it will report the failure as usual.
+    // than deadlocking the join.
     drop(fallback_rx);
     running.join_all().await;
-    while let Ok(notice) = handoff_rx.try_recv() {
-        report_handoff(notice);
+    // A handoff that finished while the user was leaving still has something to
+    // say, and the join is where its line becomes printable.
+    while let Ok(done) = notice_rx.try_recv() {
+        report_handoff(done);
     }
 
     Ok(())
@@ -756,9 +788,9 @@ async fn run_interactive_turn(
     agent: &mut Agent,
     line: &str,
     model: Option<&str>,
-    notices: &HandoffNotices,
     fallbacks: &FallbackRequests,
     running: &mut JoinSet<()>,
+    notices: &HandoffNotices,
 ) {
     // Ctrl+C drops the run future mid-flight.
     let mut interrupted = false;
@@ -768,7 +800,7 @@ async fn run_interactive_turn(
         // poll, so a job it already produced is never dropped on the floor.
         biased;
         result = agent.run_once_with_model(line.to_string(), model) => match result {
-            Ok(TurnOutcome::Handoff(job)) => spawn_handoff(job, notices, fallbacks, running),
+            Ok(TurnOutcome::Handoff(job)) => spawn_handoff(job, fallbacks, running, notices),
             Ok(TurnOutcome::Finished) => {}
             Err(e) => output::fail(&format!("{e:#}")),
         },
@@ -795,11 +827,49 @@ async fn run_interactive_turn(
 #[cfg(test)]
 mod tests {
     use super::{
-        AskMode, Command, HandoffNotice, SECOND_OPINION_COMMANDS, SecondOpinion, handoff_failure,
-        help_commands, interactive_prompt, parse_command, parse_input,
+        AskMode, Command, HandoffDone, HandoffPaths, SECOND_OPINION_COMMANDS, SecondOpinion,
+        handoff_done, help_commands, interactive_prompt, parse_command, parse_input,
     };
     use crate::agent::spec::SessionPolicy;
     use std::path::PathBuf;
+
+    /// A terminal with no mode line is told where the handoff landed, because
+    /// nothing else there says the background work finished.
+    #[test]
+    fn a_finished_handoff_names_the_file_it_wrote() {
+        let paths = HandoffPaths {
+            file: PathBuf::from("/p/.oneloop/sessions/2026-04-20-handoff.md"),
+            transcript: PathBuf::from("/p/.oneloop/sessions/2026-04-20.jsonl"),
+        };
+
+        let HandoffDone::Ready(line) = handoff_done(&paths, &Ok(())) else {
+            panic!("a handoff that wrote its file is ready");
+        };
+
+        assert!(line.contains("handoff ready: /p/.oneloop/sessions/2026-04-20-handoff.md"));
+    }
+
+    /// A failed summary leaves the conversation on disk, so that line has to
+    /// name the transcript as well as the reason it could not be summarized.
+    #[test]
+    fn a_failed_handoff_names_the_reason_and_the_transcript_behind_it() {
+        let paths = HandoffPaths {
+            file: PathBuf::from("/p/.oneloop/sessions/2026-04-20-handoff.md"),
+            transcript: PathBuf::from("/p/.oneloop/sessions/2026-04-20.jsonl"),
+        };
+
+        let HandoffDone::Failed(line) =
+            handoff_done(&paths, &Err(anyhow::anyhow!("model unavailable")))
+        else {
+            panic!("a handoff without a summary is a failure");
+        };
+
+        assert!(line.contains("model unavailable"), "{line}");
+        assert!(
+            line.contains("/p/.oneloop/sessions/2026-04-20.jsonl"),
+            "{line}"
+        );
+    }
 
     /// The run mode is the only thing that decides whether a conversation is
     /// written, and a prompt on the command line is not part of one.
@@ -1034,22 +1104,6 @@ mod tests {
     #[test]
     fn clear_is_a_command() {
         assert!(matches!(parse_command("/clear"), Some(Command::Clear)));
-    }
-
-    /// A failed summary leaves the transcript intact, so the notice has to
-    /// name it as well as the reason it could not be summarized.
-    #[test]
-    fn a_failed_handoff_names_the_transcript_it_left_behind() {
-        let transcript = PathBuf::from("/p/.oneloop/sessions/2026-04-20.jsonl");
-        let notice = HandoffNotice {
-            transcript: transcript.clone(),
-            result: Err(anyhow::anyhow!("model unavailable")),
-        };
-
-        let line = handoff_failure(&notice, &anyhow::anyhow!("model unavailable"));
-
-        assert!(line.contains(&transcript.display().to_string()), "{line}");
-        assert!(line.contains("model unavailable"), "{line}");
     }
 
     #[test]
