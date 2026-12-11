@@ -122,6 +122,13 @@ async fn write_and_rename(
         .open(temp)
         .await?;
     file.write_all(contents.as_bytes()).await?;
+    // `tokio::fs::File` buffers writes and does not flush on drop: without this
+    // the buffered bytes are lost when the handle closes, and the rename would
+    // land an empty or truncated file in place of the old one — occasionally,
+    // under load, on whichever call happened to be mid-write. Flushing pushes
+    // them to the OS first, so what the rename puts in place is what was
+    // written.
+    file.flush().await?;
     // Closed before the rename, so the path is not swapped under an open handle.
     drop(file);
     if let Some(existing) = existing {

@@ -1,6 +1,7 @@
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use chrono::Local;
@@ -351,7 +352,21 @@ fn max_suffix(sessions_dir: &Path, prefix: &str) -> Option<u32> {
 /// a tool call that is still running from one that died — the startup repair
 /// would answer a live call and leave two results for it. So the second run
 /// stops here instead. The lock lives beside the session it guards.
+///
+/// The lock is retried briefly before giving up. A running OneLoop spawns
+/// child processes (the bash and review tools), and a child forked while the
+/// lock is open briefly inherits the descriptor — the `O_CLOEXEC` close only
+/// lands at `exec`. In that moment the lock is held by an open file
+/// description that is not a second OneLoop at all, and a genuine one holds it
+/// far longer than the few milliseconds this wait covers, so a short retry
+/// tells the two apart and keeps a spawned command from being mistaken for a
+/// rival run.
 fn acquire_lock(root: &Path) -> Result<File> {
+    /// How long to wait out a child that is between `fork` and `exec`.
+    const SETTLE: Duration = Duration::from_millis(250);
+    /// How often to look again within that window.
+    const STEP: Duration = Duration::from_millis(5);
+
     let path = root.join("session.lock");
     let file = OpenOptions::new()
         .create(true)
@@ -359,15 +374,21 @@ fn acquire_lock(root: &Path) -> Result<File> {
         .truncate(false)
         .open(&path)
         .with_context(|| format!("failed to open {}", path.display()))?;
-    match file.try_lock() {
-        Ok(()) => Ok(file),
-        Err(TryLockError::WouldBlock) => bail!(
-            "another OneLoop is running over this conversation ({} is locked); its session file \
-             is append-only, so two would answer each other's tool calls",
-            path.display()
-        ),
-        Err(TryLockError::Error(error)) => {
-            Err(error).with_context(|| format!("failed to lock {}", path.display()))
+    let deadline = Instant::now() + SETTLE;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                std::thread::sleep(STEP);
+            }
+            Err(TryLockError::WouldBlock) => bail!(
+                "another OneLoop is running over this conversation ({} is locked); its session \
+                 file is append-only, so two would answer each other's tool calls",
+                path.display()
+            ),
+            Err(TryLockError::Error(error)) => {
+                return Err(error).with_context(|| format!("failed to lock {}", path.display()));
+            }
         }
     }
 }
