@@ -5,6 +5,7 @@ mod auth;
 mod catalog;
 mod claude;
 mod config;
+mod markdown;
 mod messages;
 mod models;
 mod output;

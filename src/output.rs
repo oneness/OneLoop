@@ -1,6 +1,8 @@
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use crate::markdown;
+
 pub const DEFAULT_MAX_BYTES: usize = 128 * 1024;
 pub const DEFAULT_MAX_LINES: usize = 1000;
 
@@ -145,6 +147,16 @@ pub fn elapsed(took: Duration) -> String {
     } else {
         format!("{}m {:02}s", seconds / 60, seconds % 60)
     }
+}
+
+/// What a model answered, on stdout and nowhere else.
+///
+/// The one place the answer's shape is decided: its markdown tables are aligned
+/// first, because a model writes them tight and a column is only readable when
+/// its cells agree on a width. The transcript keeps the words as the model sent
+/// them — this is a rendering, not a rewrite.
+pub fn answer(text: &str) {
+    println!("{}", markdown::align_tables(text));
 }
 
 /// A section heading above an interactive block: `── message ──`.

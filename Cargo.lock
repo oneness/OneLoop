@@ -846,6 +846,7 @@ dependencies = [
  "sha2",
  "tokio",
  "tracing-subscriber",
+ "unicode-width",
 ]
 
 [[package]]

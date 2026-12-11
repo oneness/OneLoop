@@ -289,6 +289,22 @@
   </div>
 </section>
 
+<!-- ═══ The answer ═══ -->
+<section class="slide">
+  <div class="box">
+    <div class="label">output</div>
+    <h2>The answer, on stdout</h2>
+    <p class="big">Stdout carries the model's answer and nothing else, so <code>ol "…" &gt; answer.md</code> captures it whole.<br>The trace, the warnings and the errors are all stderr.</p>
+    <div class="mono" style="margin-top: 24px; font-size: 14px; text-align: left;">
+      | Threads | Mean decode rate | Three-run range |<br>
+      | ------: | ---------------: | --------------: |<br>
+      |       8 |      21.58 tok/s |     21.55–21.61 |<br>
+      |      12 |  **23.03 tok/s** |     22.94–23.16 |
+    </div>
+    <p class="big" style="font-size:16px; margin-top:20px;">A model writes a table tight, so its columns do not line up. Every table in an answer is padded to one width per column as it prints, measured in the width the terminal draws rather than in bytes, so a wide character still lines up. Only spaces are added — the transcript keeps the words the model sent.</p>
+  </div>
+</section>
+
 <!-- ═══ Agents ═══ -->
 <section class="slide">
   <div class="box">

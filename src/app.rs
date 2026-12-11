@@ -461,7 +461,7 @@ async fn run_second_opinion(
     match reviewed {
         Ok(review) => {
             output::head(&format!("{name} response"));
-            println!("{}", review.text);
+            output::answer(&review.text);
             if let Err(error) = agent.record_reference(review.reference) {
                 output::fail(&format!(
                     "{name} response displayed but could not be saved: {error:#}"

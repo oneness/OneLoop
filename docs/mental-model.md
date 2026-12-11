@@ -66,6 +66,13 @@ stdout, the trace to stderr.
 <!-- edge: agent::compact>agent::metrics -->
 <!-- edge: models>models::retry -->
 
+`output` is the one place the answer is printed, and it is the only thing on
+stdout. Every markdown table in it is padded to one width per column first, by
+`markdown` — measured in the width the terminal draws rather than in bytes, and
+spaces only, so the transcript keeps the words the model sent.
+<!-- module: markdown -->
+<!-- edge: output>markdown -->
+
 An edit that misses ends in `tools::edit`: `steps` asks `matcher` for a place,
 then `hint` turns the miss into a correction, using `show` to render the lines
 to copy.

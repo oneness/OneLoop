@@ -319,7 +319,7 @@ impl Agent {
         match record(response) {
             Record::AsIs => {
                 self.push_assistant(response)?;
-                println!("{}", response.content);
+                output::answer(&response.content);
             }
             Record::ReasoningOnly => self.push_assistant(response)?,
             Record::ToolCallsOnly => {}
