@@ -1432,10 +1432,7 @@ mod tests {
     #[test]
     fn a_goal_line_carries_its_goal_as_the_prompt() {
         let parsed = parse_input("/goal make the suite run under 100 seconds");
-        assert_eq!(
-            parsed.prompt,
-            Some("make the suite run under 100 seconds")
-        );
+        assert_eq!(parsed.prompt, Some("make the suite run under 100 seconds"));
         assert!(parsed.command.is_none());
         assert!(parsed.goal);
     }

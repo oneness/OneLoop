@@ -21,14 +21,22 @@ See [`docs/style-guide.md`](docs/style-guide.md) for the full coding conventions
 - **Method references** over closures: `.map(String::len)` not `.map(|s| s.len())`.
 - **Collapse single-arm match**: use `if let Some("clear") = ...` instead of matching.
 
-## Linting
+## Checks
 
-The project has strict `[lints.clippy]` config in `Cargo.toml`. Run before committing:
+Run this before every commit, and before you say a change is done:
 
 ```sh
-
-nix develop --command bash -c 'cargo clippy --all-targets -- -D warnings'
+./check
 ```
+
+It is the `check` job in `.github/workflows/ci.yml` — the workflow runs this same
+script, so there is one list of gates and not two. In order: `cargo fmt --check`,
+`cargo clippy --all-targets -- -D warnings`, `cargo test`, then the
+`docs/mental-model.md` citation check. Format comes first because it is the
+cheapest and the only failure nothing else reports: a hand-wrapped line compiles
+and lints clean, and CI stops on it before clippy or a test ever runs.
+
+The project has strict `[lints.clippy]` config in `Cargo.toml`.
 
 Do not silence warnings with `#[allow(...)]`. Fix them. If truly necessary, use `#[expect(clippy::lint_name)]` with a comment.
 

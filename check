@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Every gate a change has to pass, in one command.
+#
+#   ./check
+#
+# These are the gates of the `check` job in `.github/workflows/ci.yml`, which
+# runs this script rather than listing them again — one definition, so a green
+# `./check` here cannot disagree with the job there.
+#
+# Format first, because it is the cheapest and the only failure the compiler and
+# the linter both stay quiet about: `cargo fmt` rewrites what it wants, and a
+# hand-wrapped line looks fine to everything else. A diff there stops CI before
+# clippy or a test ever runs, which is the wrong place to learn about it.
+#
+# The mental-model check is this script's own. The map is built from the source
+# and every citation in `docs/mental-model.md` is verified against it, so a
+# module or a dependency that moved without the prose moving is caught here — no
+# test can see that.
+
+cd "$(dirname "$(readlink -f "$0")")"
+
+nix develop --command bash -c '
+  set -e
+  echo "── format"
+  cargo fmt --check
+  echo "── clippy"
+  cargo clippy --all-targets -- -D warnings
+  echo "── test"
+  cargo test
+  echo "── mental model"
+  ./project-map/generate --check
+'

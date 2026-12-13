@@ -178,14 +178,20 @@ impl Agent {
             // which is why a claim is not the end. Only a round that repeats
             // after that is a stall.
             let did = self.calls_since(mark);
-            stalled = if repeated(&did, &previous) { stalled + 1 } else { 0 };
+            stalled = if repeated(&did, &previous) {
+                stalled + 1
+            } else {
+                0
+            };
             if stalled >= 2 {
                 output::fail(if claim {
                     "still asking for a human"
                 } else {
                     "the loop is repeating itself"
                 });
-                output::note("the goal is still set: `/goal` continues, `/goal <goal>` replaces it");
+                output::note(
+                    "the goal is still set: `/goal` continues, `/goal <goal>` replaces it",
+                );
                 return Ok(TurnOutcome::Finished);
             }
 
@@ -203,10 +209,13 @@ impl Agent {
     /// Scanned from the end because the reply that just arrived is the one the
     /// loop is asking about.
     fn last_assistant(&self) -> Option<&str> {
-        self.messages().iter().rev().find_map(|message| match message {
-            Message::Assistant(said) => Some(said.content.as_str()),
-            _ => None,
-        })
+        self.messages()
+            .iter()
+            .rev()
+            .find_map(|message| match message {
+                Message::Assistant(said) => Some(said.content.as_str()),
+                _ => None,
+            })
     }
 
     /// The calls one round made, in order, taken from the transcript. Two rounds
@@ -249,7 +258,10 @@ mod tests {
     /// instructions would end the loop.
     #[test]
     fn a_mention_of_the_marker_is_not_a_verdict() {
-        assert_eq!(said("I will reply GOAL MET: when the suite is under 100s"), None);
+        assert_eq!(
+            said("I will reply GOAL MET: when the suite is under 100s"),
+            None
+        );
         assert_eq!(said("`GOAL MET: 92s`"), None);
         assert_eq!(said("BLOCKED until the build finishes"), None);
         assert_eq!(said(""), None);
@@ -261,8 +273,14 @@ mod tests {
     #[test]
     fn the_continue_prompt_asks_for_work_and_offers_no_exit() {
         assert!(CONTINUE.contains("GOAL MET:"), "{CONTINUE}");
-        assert!(CONTINUE.contains("do not ask which one to prefer"), "{CONTINUE}");
-        assert!(CONTINUE.contains("not wait for anyone's approval"), "{CONTINUE}");
+        assert!(
+            CONTINUE.contains("do not ask which one to prefer"),
+            "{CONTINUE}"
+        );
+        assert!(
+            CONTINUE.contains("not wait for anyone's approval"),
+            "{CONTINUE}"
+        );
         assert!(!CONTINUE.contains("BLOCKED:"), "{CONTINUE}");
     }
 
@@ -272,7 +290,10 @@ mod tests {
     fn the_proceed_prompt_denies_the_block() {
         assert!(PROCEED.contains("You are not blocked"), "{PROCEED}");
         assert!(PROCEED.contains("no approval step"), "{PROCEED}");
-        assert!(PROCEED.contains("Continue until the goal is met"), "{PROCEED}");
+        assert!(
+            PROCEED.contains("Continue until the goal is met"),
+            "{PROCEED}"
+        );
     }
 
     fn call(name: &str, argument: &str) -> Vec<(String, Value)> {

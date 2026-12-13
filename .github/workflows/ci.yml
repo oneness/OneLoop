@@ -22,11 +22,8 @@ jobs:
 
       - uses: cachix/install-nix-action@v31
 
-      - name: format
-        run: nix develop --command cargo fmt --check
-
-      - name: clippy
-        run: nix develop --command cargo clippy --all-targets -- -D warnings
-
-      - name: test
-        run: nix develop --command cargo test
+      # One list of gates, not two: `./check` is what a person runs before a
+      # commit, and this job runs the same script, so the local green and the
+      # CI green cannot drift apart.
+      - name: check
+        run: ./check
