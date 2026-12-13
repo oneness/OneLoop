@@ -257,6 +257,11 @@ fn parse_command(line: &str) -> Option<Command<'_>> {
 struct ParsedInput<'a> {
     prompt: Option<&'a str>,
     command: Option<Command<'a>>,
+    /// EXPERIMENTAL: `/goal <goal>` — run this prompt over and over until the
+    /// goal is met. A flag rather than a [`Command`] because what the line asks
+    /// for is a turn; the only thing that differs is when it ends, which is the
+    /// REPL's to decide since it owns the turn machinery.
+    goal: bool,
 }
 
 fn model_prompt<'a>(
@@ -279,25 +284,50 @@ fn parse_input(input: &str) -> ParsedInput<'_> {
         return ParsedInput {
             prompt: None,
             command: Some(Command::Bash(command)),
+            goal: false,
+        };
+    }
+    if let Some(text) = parse_goal(trimmed) {
+        return ParsedInput {
+            prompt: text,
+            command: None,
+            goal: true,
         };
     }
     if let Some((prompt, command)) = parse_prefixed_command(trimmed) {
         return ParsedInput {
             prompt: Some(prompt),
             command: Some(command),
+            goal: false,
         };
     }
     if let Some(command) = parse_command(trimmed) {
         return ParsedInput {
             prompt: None,
             command: Some(command),
+            goal: false,
         };
     }
 
     ParsedInput {
         prompt: Some(input),
         command: None,
+        goal: false,
     }
+}
+
+/// EXPERIMENTAL `/goal`: the goal to work toward.
+///
+/// `Some(None)` is `/goal` on its own, which resumes the goal already set, and
+/// `None` is every other line — including `/goals`, which is nobody's command
+/// and falls through to being an ordinary prompt.
+fn parse_goal(input: &str) -> Option<Option<&str>> {
+    let remainder = input.strip_prefix("/goal")?;
+    if remainder.is_empty() {
+        return Some(None);
+    }
+    let remainder = remainder.strip_prefix(char::is_whitespace)?;
+    Some(nonempty_trimmed(remainder))
 }
 
 fn parse_prefixed_command(input: &str) -> Option<(&str, Command<'_>)> {
@@ -342,7 +372,7 @@ fn executable_available(name: &str) -> bool {
 
 fn help_commands(mut available: impl FnMut(SecondOpinion) -> bool) -> String {
     let mut commands = String::from(
-        "\x1b[1m/help\x1b[22m               : Show this help\n\x1b[1m/model [alias]\x1b[22m      : Choose a model or switch directly to an alias\n                      the config is reread first, with or without a prompt\n                      /model <alias>; <prompt> — switch once that model answers\n\x1b[1m/clear\x1b[22m              : Reset context and start a fresh session\n                      /clear; <prompt> — reset, then send the prompt\n",
+        "\x1b[1m/help\x1b[22m               : Show this help\n\x1b[1m/model [alias]\x1b[22m      : Choose a model or switch directly to an alias\n                      the config is reread first, with or without a prompt\n                      /model <alias>; <prompt> — switch once that model answers\n\x1b[1m/clear\x1b[22m              : Reset context and start a fresh session\n                      /clear; <prompt> — reset, then send the prompt\n\x1b[1m/goal <goal>\x1b[22m        : EXPERIMENTAL — keep working until the goal is met,\n                      then stop. /goal alone resumes the goal already set\n                      Ctrl+C stops it and keeps the goal\n",
     );
     for command in SECOND_OPINION_COMMANDS {
         if available(command.backend) {
@@ -738,7 +768,25 @@ async fn run_interactive(agent: &mut Agent) -> Result<()> {
         }
         let _ = editor.add_history_entry(&line);
 
-        let ParsedInput { prompt, command } = parse_input(&line);
+        let ParsedInput {
+            prompt,
+            command,
+            goal,
+        } = parse_input(&line);
+        // `/goal` is a turn with a different rule for when it ends, so it is
+        // taken here, where the turns are, rather than by `run_command`.
+        if goal {
+            run_goal_turn(
+                agent,
+                prompt.map(str::to_string),
+                &fallback_tx,
+                &mut running,
+                &notice_tx,
+            )
+            .await;
+            eprintln!();
+            continue;
+        }
         if let Some((alias, prompt)) = model_prompt(command.as_ref(), prompt) {
             reread_models(agent);
             run_interactive_turn(
@@ -801,7 +849,8 @@ async fn run_interactive_turn(
         biased;
         result = agent.run_once_with_model(line.to_string(), model) => match result {
             Ok(TurnOutcome::Handoff(job)) => spawn_handoff(job, fallbacks, running, notices),
-            Ok(TurnOutcome::Finished) => {}
+            // A refusal has already said why; a single turn has no goal to keep.
+            Ok(TurnOutcome::Refused | TurnOutcome::Finished) => {}
             Err(e) => output::fail(&format!("{e:#}")),
         },
         _ = tokio::signal::ctrl_c() => {
@@ -821,6 +870,43 @@ async fn run_interactive_turn(
     // reject on every later request in this session.
     if interrupted && let Err(e) = agent.repair_dangling_tool_calls() {
         output::fail(&format!("session repair failed: {e:#}"));
+    }
+}
+
+/// EXPERIMENTAL `/goal`: the REPL's half of a goal run.
+///
+/// The same shape as [`run_interactive_turn`] — Ctrl+C, the cancelled-turn
+/// ledger line, the repair a dropped future owes the session — because it is the
+/// same turn, run repeatedly. Only the stop rule differs, and that lives in
+/// `agent::goal`.
+async fn run_goal_turn(
+    agent: &mut Agent,
+    goal: Option<String>,
+    fallbacks: &FallbackRequests,
+    running: &mut JoinSet<()>,
+    notices: &HandoffNotices,
+) {
+    let mut interrupted = false;
+    let turn_start = std::time::Instant::now();
+    tokio::select! {
+        biased;
+        result = agent.run_goal(goal) => match result {
+            Ok(TurnOutcome::Handoff(job)) => spawn_handoff(job, fallbacks, running, notices),
+            // Both have already said why, and both leave the goal set.
+            Ok(TurnOutcome::Refused | TurnOutcome::Finished) => {}
+            Err(e) => output::fail(&format!("{e:#}")),
+        },
+        _ = tokio::signal::ctrl_c() => {
+            interrupted = true;
+            output::stopped("stopped");
+        }
+    }
+
+    if interrupted {
+        agent.log_cancelled_turn(turn_start);
+        if let Err(e) = agent.repair_dangling_tool_calls() {
+            output::fail(&format!("session repair failed: {e:#}"));
+        }
     }
 }
 
@@ -1339,5 +1425,44 @@ mod tests {
             (parse_input("!").prompt, parse_input("!").command),
             (None, Some(Command::Bash("")))
         ));
+    }
+
+    /// `/goal <goal>` is a turn like every other: the goal travels as the
+    /// prompt, and the only thing the line changes is when the turn ends.
+    #[test]
+    fn a_goal_line_carries_its_goal_as_the_prompt() {
+        let parsed = parse_input("/goal make the suite run under 100 seconds");
+        assert_eq!(
+            parsed.prompt,
+            Some("make the suite run under 100 seconds")
+        );
+        assert!(parsed.command.is_none());
+        assert!(parsed.goal);
+    }
+
+    /// `/goal` on its own is the line typed after a dead network paused a goal:
+    /// it resumes what is already set rather than starting something new.
+    #[test]
+    fn a_bare_goal_resumes_the_goal_already_set() {
+        let parsed = parse_input("/goal");
+        assert_eq!(parsed.prompt, None);
+        assert!(parsed.goal);
+    }
+
+    /// A word that merely starts with the same four letters is a prompt, the way
+    /// every other unknown slash word is.
+    #[test]
+    fn a_goal_shaped_word_is_an_ordinary_prompt() {
+        let parsed = parse_input("/goals is not a command");
+        assert_eq!(parsed.prompt, Some("/goals is not a command"));
+        assert!(!parsed.goal);
+    }
+
+    /// Every other line keeps the behaviour it had: the feature is one prefix.
+    #[test]
+    fn an_ordinary_line_asks_for_no_goal() {
+        let parsed = parse_input("run the tests");
+        assert_eq!(parsed.prompt, Some("run the tests"));
+        assert!(!parsed.goal);
     }
 }

@@ -1,6 +1,7 @@
 mod banner;
 mod batch;
 mod compact;
+mod goal;
 pub mod metrics;
 pub mod session;
 pub mod spec;
@@ -48,6 +49,11 @@ pub struct Agent {
     /// so this is the only thing that can say afterwards whether the wait was
     /// the model or a tool, and which tool.
     waiting_on: String,
+    /// EXPERIMENTAL: the text `/goal` is working toward. `None` until one is
+    /// given, and cleared once the loop reports it met. Kept for the session
+    /// rather than on disk, because it belongs to the conversation, which is
+    /// already the durable thing.
+    goal: Option<String>,
 }
 
 impl Agent {
@@ -85,6 +91,7 @@ impl Agent {
             last_input_tokens: None,
             errors_log,
             waiting_on: "nothing".to_string(),
+            goal: None,
         })
     }
 

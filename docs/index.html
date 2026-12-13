@@ -88,12 +88,6 @@
     line-height: 1.5;
   }
 
-  .tagline {
-    font-size: 24px;
-    color: var(--muted);
-    margin-bottom: 0;
-  }
-
   .mono {
     font-family: 'JetBrains Mono', 'Fira Code', 'SF Mono', monospace;
     font-size: 18px;
@@ -240,7 +234,6 @@
     h1 { font-size: 40px; }
     h2 { font-size: 28px; }
     .big { font-size: 18px; }
-    .tagline { font-size: 20px; }
     .mono { font-size: 14px; padding: 16px 20px; }
     .tool-grid { grid-template-columns: 1fr; }
     .flow { flex-direction: column; }
@@ -264,7 +257,7 @@
 <section class="slide">
   <div class="box">
     <h1>OneLoop</h1>
-    <p class="big" style="font-size:17px; margin-top:24px;">One coding agent for your OpenRouter, OpenCode, and ChatGPT subscriptions —<br>plus Claude Code and Antigravity through their binaries, and a local model through Magnitude.</p>
+    <p class="big" style="font-size:17px; margin-top:24px;">One coding agent for your OpenRouter, OpenCode, and ChatGPT subscriptions —<br>plus Claude Code and Antigravity through their binaries.</p>
   </div>
 </section>
 
@@ -273,7 +266,6 @@
   <div class="box">
     <div class="label">core idea</div>
     <h2>One Agent Loop</h2>
-    <p class="big">Think → call tools → feed results back → repeat.<br>No plugins, no hooks, no middleware.</p>
     <div class="flow" style="margin-top: 28px;">
       <div class="flow-box">User prompt</div>
       <div class="flow-arrow">→</div>
@@ -285,7 +277,23 @@
       <div class="flow-arrow">→</div>
       <div class="flow-box">Response</div>
     </div>
-    <p class="big" style="font-size:16px; margin-top:8px;">Loops until the model stops calling tools. All calls in a single turn run <strong>in parallel</strong>.</p>
+    <p class="big">Loops until the model stops calling tools, and every call in a turn runs in parallel.</p>
+  </div>
+</section>
+
+<!-- ═══ Goal ═══ -->
+<section class="slide">
+  <div class="box">
+    <div class="label">experimental</div>
+    <h2>/goal</h2>
+    <p class="big"><code>/goal make the suite run under 100 seconds</code> keeps working — doing its own top recommendation each round — until the goal is met, with no round limit.</p>
+    <div class="mono" style="margin-top: 24px; font-size: 15px; text-align: left;">
+      round 1 → recommends three ways to cut the suite<br>
+      round 2 → does the first, runs the suite, 130s<br>
+      round 3 → does the second, runs the suite, 92s<br>
+      round 4 → GOAL MET: 92s against a 100s target
+    </div>
+    <p class="big" style="margin-top: 20px; font-size: 16px;">Asking for approval is answered, not obeyed: the work is reviewed after the goal is met.</p>
   </div>
 </section>
 
@@ -294,14 +302,7 @@
   <div class="box">
     <div class="label">output</div>
     <h2>The answer, on stdout</h2>
-    <p class="big">Stdout carries the model's answer and nothing else, so <code>ol "…" &gt; answer.md</code> captures it whole.<br>The trace, the warnings and the errors are all stderr.</p>
-    <div class="mono" style="margin-top: 24px; font-size: 14px; text-align: left;">
-      | Threads | Mean decode rate | Three-run range |<br>
-      | ------: | ---------------: | --------------: |<br>
-      |       8 |      21.58 tok/s |     21.55–21.61 |<br>
-      |      12 |  **23.03 tok/s** |     22.94–23.16 |
-    </div>
-    <p class="big" style="font-size:16px; margin-top:20px;">A model writes a table tight, so its columns do not line up. Every table in an answer is padded to one width per column as it prints, measured in the width the terminal draws rather than in bytes, so a wide character still lines up. Only spaces are added — the transcript keeps the words the model sent.</p>
+    <p class="big">Stdout is the model's answer and nothing else, so <code>ol "…" &gt; answer.md</code> captures it whole — the trace and errors are stderr.</p>
   </div>
 </section>
 
@@ -310,12 +311,11 @@
   <div class="box">
     <div class="label">agents</div>
     <h2>An agent is a value</h2>
-    <p class="big">One loop, one session file format, one tool trait.<br>A spec decides what each agent gets: where it works, what it may call, what it is told, whose conversation it keeps.</p>
+    <p class="big">One loop, one session format, one tool trait; a spec decides what each agent gets.</p>
     <table style="margin-top: 24px;">
-      <tr><td><strong><code>ol</code></strong></td><td>Every tool, the project's own conversation at <code>.oneloop/</code></td></tr>
-      <tr><td><strong><code>ol "…"</code></strong></td><td>The same agent, held in memory — no session file, no lock, no <code>AGENTS.md</code></td></tr>
+      <tr><td><strong><code>ol</code></strong></td><td>Every tool, the project's conversation at <code>.oneloop/</code></td></tr>
+      <tr><td><strong><code>ol "…"</code></strong></td><td>The same agent in memory — no session file, no lock, no <code>AGENTS.md</code></td></tr>
     </table>
-    <p class="big" style="font-size:16px; margin-top:20px;">A second agent is a preset, not a second loop. The run mode is applied after the spec is built, because whether a conversation persists is a fact about the run.</p>
   </div>
 </section>
 
@@ -324,13 +324,12 @@
   <div class="box">
     <div class="label">multi-model</div>
     <h2>One session, many models</h2>
-    <p class="big">Switch mid-conversation. Plan with the expensive model,<br>implement with the cheap one, ask a third for a second opinion.</p>
+    <p class="big">Plan with the expensive model, implement with the cheap one, ask a third for a second opinion.</p>
     <div class="mono" style="margin-top: 24px; font-size: 15px; text-align: left;">
       <span class="cm">(nvidia)&gt;</span> /model luna; plan how to split the parser<br>
       <span class="cm">(luna)&gt;</span> /model nvidia; implement step 1 of that plan<br>
       <span class="cm">(nvidia)&gt;</span> /ca is the plan still consistent with the code?
     </div>
-    <p class="big" style="font-size:16px; margin-top:20px;">Every <code>/model</code> rereads <code>config.json</code> first, so a model added or repriced mid-session is one command away — no restart, and a broken file only warns instead of taking the loaded models away.</p>
   </div>
 </section>
 
@@ -339,8 +338,8 @@
   <div class="box">
     <div class="label">optional CLI subscriptions</div>
     <h2>Claude Code and Antigravity</h2>
-    <p class="big">When the corresponding CLI is installed, <code>/help</code> lists its slash commands. Claude Code uses <code>/cc</code>, <code>/ca</code>, and <code>/cn</code>; Antigravity uses <code>/ag</code>, <code>/aga</code>, and <code>/agn</code>.</p>
-    <p class="big" style="font-size:16px; margin-top:16px;">These commands use your existing CLI subscription and keep your selected OneLoop model unchanged. The answer comes back as a reference message in this session, so the current model can reason about it. OpenAI subscriptions are supported separately through the Codex provider and <code>./ol login openai</code>.</p>
+    <p class="big">When the CLI is installed, <code>/help</code> lists its commands: <code>/cc</code>, <code>/ca</code>, <code>/cn</code> for Claude Code and <code>/ag</code>, <code>/aga</code>, <code>/agn</code> for Antigravity.</p>
+    <p class="big" style="font-size:16px; margin-top:16px;">They use your existing CLI subscription, and the answer returns as reference material in this session.</p>
   </div>
 </section>
 
@@ -349,7 +348,7 @@
   <div class="box">
     <div class="label">no request</div>
     <h2>Your own commands</h2>
-    <p class="big">Lead a line with <code>!</code> to run bash yourself. The output is printed, then recorded in the session as reference material — no request is made, so nothing is spent until you ask for something.</p>
+    <p class="big">Lead a line with <code>!</code> to run bash yourself — the output is printed and recorded as reference, and no request is made.</p>
     <div class="mono" style="margin-top: 24px; font-size: 15px; text-align: left;">
       <span class="cm">(nvidia)&gt;</span> !cargo test 2&gt;&amp;1 | tail -20<br>
       <span class="cm">(nvidia)&gt;</span> those two failures are mine — fix them
@@ -370,8 +369,7 @@
       <div class="tool-item"><code>elisp</code> <span>Live Emacs state</span></div>
       <div class="tool-item"><code>skill</code> <span>Load a playbook</span></div>
     </div>
-    <p class="big" style="font-size:16px; margin-top:20px;">Send all the changes you already know to one file in one message; calls on the same file apply in the order sent, so no write is lost. Copy an edit anchor from a current read; after a formatter or shell command changes a file, read it again before citing its text. A miss still writes nothing; when it can, it names the difference that would have matched.</p>
-    <p class="big" style="font-size:16px; margin-top:16px;">The <code>skill</code> tool joins the other five only when a skill file exists, so a repository with none runs with five.</p>
+    <p class="big" style="font-size:16px; margin-top:20px;">Send every call you already know in one message; calls on one file apply in the order sent.</p>
   </div>
 </section>
 
@@ -380,14 +378,12 @@
   <div class="box">
     <div class="label">skills</div>
     <h2>Skills</h2>
-    <p class="big">Markdown playbooks the model loads on demand.<br>Not in the system prompt — pulled in only when needed.</p>
+    <p class="big">Markdown playbooks the model loads on demand — project first, then global.</p>
     <div class="mono" style="margin-top: 20px; font-size: 15px; text-align: left;">
       ~/.oneloop/skills/code-review/SKILL.md<br>
       .oneloop/skills/changelog/SKILL.md<br>
       .oneloop/skills/migration/SKILL.md
     </div>
-    <p class="big" style="margin-top: 20px; font-size: 16px;">Project skills come first, then global ones — a project skill shadows a global skill of the same name, and listing order is search order.</p>
-    <p class="big" style="margin-top: 16px; font-size: 16px;">The model sees names + each skill's own frontmatter description.<br>It calls <code>skill("name")</code> when the task matches — no user action needed.</p>
   </div>
 </section>
 
@@ -396,7 +392,7 @@
   <div class="box">
     <div class="label">reliability</div>
     <h2>Append-only sessions</h2>
-    <p class="big">Every message, tool call, and result is appended to a JSONL file.<br>No mutation, no corruption.</p>
+    <p class="big">Every message, call and result is appended to a JSONL file — nothing is rewritten.</p>
     <div class="mono" style="margin-top: 20px; font-size: 15px;">
       .oneloop/sessions/2025-07-11.jsonl<br>
       .oneloop/sessions/2025-07-11-001.jsonl
@@ -409,16 +405,8 @@
   <div class="box">
     <div class="label">reliability</div>
     <h2>Handoff</h2>
-    <p class="big">When the server says the context is full, the turn ends.<br>The session rotates at once; the old one is summarized in the background.</p>
-    <div class="mono" style="margin-top: 24px; font-size: 15px; text-align: left;">
-      render    → tool results named, not quoted; a failure keeps both ends<br>
-      chunk     → half the window, between lines, each part saying which one<br>
-      summarize → text in, handoff out. No tools, no session, no retry chatter<br>
-      write     → &lt;date&gt;-handoff.md beside the transcript it summarizes
-    </div>
-    <p class="big" style="margin-top: 20px; font-size: 16px;">The transcript is never deleted — only moved out of the window.<br>The handoff names it, and the model can read it if you ask.<br>A one-shot writes no transcript, so it reports the overflow and stops.</p>
-    <p class="big" style="margin-top: 16px; font-size: 16px;">That message is not answered — resend it in the fresh session.<br>The first notice names the new session and the handoff to come.<br>The mode line names the model the compaction started under and says <code>compacting...</code> while the summarizer works — that name stays even after <code>/model</code> moves you elsewhere, and both models show their own word at once — and <code>idle</code> when it is done.<br>A summary that never happens turns that same element red — <code>handoff failed...</code> — and writes the reason into the handoff file, which still names the transcript.</p>
-    <p class="big" style="margin-top: 16px; font-size: 16px;">A plain terminal, which has no mode line, gets the outcome as one line at its next prompt instead.<br>Then use the handoff skill to load the file.<br>If its model keeps failing, you pick another at the next prompt.</p>
+    <p class="big">When the context is full the turn ends: the session rotates at once and the old conversation is summarized in the background.</p>
+    <p class="big" style="margin-top: 16px; font-size: 16px;">Resend the message — the transcript is never deleted, only moved out of the window.</p>
   </div>
 </section>
 
@@ -428,14 +416,11 @@
     <div class="label">reliability</div>
     <h2>Resilience</h2>
     <table>
-      <tr><td><strong>Retry with fallback</strong></td><td>Makes up to 10 attempts by default on transient failures, then offers another model. The model you pick becomes active for the session once it answers, and config is never written; a rejected request fails at once</td></tr>
-      <tr><td><strong>Bounded waits</strong></td><td>Connections and finite responses time out; an active stream may run long, but a stalled one cannot</td></tr>
-      <tr><td><strong>Parallel tools</strong></td><td>Multiple calls execute concurrently</td></tr>
-      <tr><td><strong>Atomic writes</strong></td><td><code>write</code> and <code>edit</code> replace a file by way of a temporary file beside it, so a crash mid-write leaves the old bytes rather than half of the new ones. The mode is carried over, a symlink is followed, and a read-only file — or one in a directory that will not take a new one — is refused instead of replaced</td></tr>
-      <tr><td><strong>Output truncation</strong></td><td>Large outputs trimmed before re-entering context</td></tr>
+      <tr><td><strong>Retry with fallback</strong></td><td>Transient failures retry, then offer another model</td></tr>
+      <tr><td><strong>Bounded waits</strong></td><td>A stalled stream cannot hang the run</td></tr>
+      <tr><td><strong>Atomic writes</strong></td><td>A crash mid-write leaves the old bytes</td></tr>
       <tr><td><strong>Stop anywhere</strong></td><td>Ctrl+C stops cleanly; session preserved</td></tr>
-      <tr><td><strong>AGENTS.md</strong></td><td>Loaded as system prompt if present</td></tr>
-      <tr><td><strong>Engineering tenets</strong></td><td>Five built-in rules — correct, look it up, verify, one way, don't break — carried into every prompt, with or without an <code>AGENTS.md</code></td></tr>
+      <tr><td><strong>AGENTS.md</strong></td><td>Loaded into the system prompt when present</td></tr>
     </table>
   </div>
 </section>
@@ -446,21 +431,16 @@
     <div class="label">get started</div>
     <h2>Quick start</h2>
     <div class="mono" style="margin-top: 20px; font-size: 15px; line-height: 1.6; text-align: left;">
-      <span class="cm"># Install the release: oneloop plus the ol alias, into ~/.local/bin</span><br>
-      <span class="cm"># Linux x86_64 and macOS arm64; elsewhere, build from source</span><br>
       curl --fail --silent --show-error --location \<br>
       &nbsp;&nbsp;https://raw.githubusercontent.com/oneness/OneLoop/main/install.sh | bash<br>
       <span class="cm"># Interactive REPL</span><br>
       ol<br>
       <span class="cm"># Hosted model, only if you want one</span><br>
       ol login openrouter<br>
-      ol login opencode-go<br>
       ol login openai&nbsp;&nbsp;<span class="cm"># ChatGPT Plus/Pro</span><br>
       <span class="cm"># One-shot, or piped</span><br>
       ol "explain this codebase"<br>
-      git diff | ol "summarise these changes"<br>
-      <span class="cm"># From a checkout: ./ols starts Magnitude, the local engine; ./ol runs the tree</span><br>
-      ./ols
+      git diff | ol "summarise these changes"
     </div>
   </div>
 </section>

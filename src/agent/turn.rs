@@ -124,6 +124,11 @@ enum Attempt {
 /// decide where the handoff work runs.
 pub(crate) enum TurnOutcome {
     Finished,
+    /// No answer arrived: the provider refused, and the reason is already on
+    /// screen. A single turn is over either way, but `/goal` has to be able to
+    /// tell "the model said nothing about the goal" from "there was no model",
+    /// or it would retry a dead network until the budget ran out.
+    Refused,
     Handoff(HandoffJob),
 }
 
@@ -187,7 +192,7 @@ impl Agent {
                     return Ok(TurnOutcome::Handoff(job));
                 }
 
-                Attempt::Refused => break,
+                Attempt::Refused => return Ok(TurnOutcome::Refused),
             };
 
             self.keep(&response)?;
