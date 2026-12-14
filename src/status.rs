@@ -4,13 +4,15 @@
 //!
 //! Three facts, three writers. The *title* is the registry's active alias and
 //! is announced from `ModelRegistry` the moment it changes — nowhere else, so
-//! it cannot drift from the model requests actually use. The *state* is busy
-//! or idle and belongs to a turn, so a [`TurnStatus`] guard owns it. The
-//! *work* is what a background handoff is doing, and how it ended: the mode
-//! line says `compacting...` beside the model the conversation belonged to,
-//! and `handoff failed...` if the summary gave up, so the outcome is on screen
-//! without waiting for the user to type. Outside comint there is no mode line
-//! at all, and `app` prints one line at the next prompt instead.
+//! it cannot drift from the model requests actually use. The *state* belongs
+//! to a turn, so a [`TurnStatus`] guard owns it: `working` while the turn
+//! waits on the model, `tooling` while it waits on a batch of tool calls,
+//! `idle` with no turn at all. The *work* is what a background handoff is
+//! doing, and how it ended: the mode line says `compacting...` beside the
+//! model the conversation belonged to, and `handoff failed...` if the summary
+//! gave up, so the outcome is on screen without waiting for the user to type.
+//! Outside comint there is no mode line at all, and `app` prints one line at
+//! the next prompt instead.
 //!
 //! The title and the work are separate subjects because a handoff outlives the
 //! prompt that started it: `/model` moves the title to another model while the
@@ -38,10 +40,10 @@ const STATUS_SEQUENCE: u16 = 7501;
 /// the terminal as `key=value` pairs. Emacs does not act on it, but a small
 /// filter can lift the state and the model alias into the buffer's mode line.
 ///
-/// The state vocabulary is `idle`/`working`/`done`/`blocked`/`error`; `clear`
-/// removes the record. `app` is required on every report because a report
-/// replaces its record whole. `title` carries the current model alias — the
-/// only place the alias belongs, since `id` addresses a record rather than
+/// The state vocabulary is `idle`/`working`/`tooling`/`done`/`blocked`/`error`;
+/// `clear` removes the record. `app` is required on every report because a
+/// report replaces its record whole. `title` carries the current model alias —
+/// the only place the alias belongs, since `id` addresses a record rather than
 /// naming a value. `msg` names the background work a report is about — what a
 /// running handoff is doing, or what one failed at — one line, base64 like the
 /// title, and it stays absent when there is no background work to name:
@@ -92,6 +94,11 @@ const COMPACTING: &str = "compacting";
 /// `working`, so a filter can colour it without reading the words.
 const FAILED: &str = "handoff failed";
 
+/// What `state` says while a turn waits on its tool calls instead of on the
+/// model: a batch of bash calls is running, and the mode line says so. The
+/// word it is shown as belongs to the filter that reads the report.
+const TOOLING: &str = "tooling";
+
 /// What the mode line shows: the model it names, whether a turn runs, which
 /// handoff is summarizing and under which model, whether one of them failed,
 /// and whether some other worker has borrowed the title for the duration of a
@@ -101,6 +108,11 @@ struct State {
     title: String,
     busy: bool,
     borrowed_title: Option<String>,
+    /// Whether the turn is waiting on its tools rather than on the model. The
+    /// wait is the reason this exists: a batch of bash calls can run for
+    /// minutes, and the mode line should say what the wait is rather than
+    /// calling it computing.
+    tooling: bool,
     /// The aliases of the models whose handoffs are in flight, oldest first. A
     /// list rather than a flag, so two overlapping jobs go idle only when the
     /// last one finishes, and each keeps the name it started under even after
@@ -117,13 +129,18 @@ struct State {
 impl State {
     /// The record for the state as it stands. `borrowed_title` wins because a
     /// borrowed turn is the thing running right now. The state is the turn's —
-    /// `working` while one runs, `idle` otherwise — and the background work is
-    /// the report's second subject: the newest handoff still running, or one
-    /// that failed, which outranks a running one because it is the thing the
-    /// user has to act on.
+    /// `working` while it waits on the model, `tooling` while it waits on its
+    /// tools, `idle` otherwise — and the background work is the report's
+    /// second subject: the newest handoff still running, or one that failed,
+    /// which outranks a running one because it is the thing the user has to
+    /// act on.
     fn render(&self) -> String {
         let title = self.borrowed_title.as_deref().unwrap_or(&self.title);
-        let state = if self.busy { "working" } else { "idle" };
+        let state = match (self.busy, self.tooling) {
+            (false, _) => "idle",
+            (true, true) => TOOLING,
+            (true, false) => "working",
+        };
         let work = match self.failed.as_deref() {
             Some(model) => Some(Work {
                 model,
@@ -150,17 +167,32 @@ impl State {
         true
     }
 
+    /// Whether the turn is waiting on its tools; true when that actually
+    /// changed, so a batch that said nothing new sends nothing.
+    fn set_tooling(&mut self, on: bool) -> bool {
+        if self.tooling == on {
+            return false;
+        }
+        self.tooling = on;
+        true
+    }
+
     fn begin_turn(&mut self, borrowed: Option<&str>) {
         self.busy = true;
         self.borrowed_title = borrowed.map(str::to_string);
         // The user is back at the prompt, and a turn is newer than the handoff
-        // that failed: the failure has had its moment on the line.
+        // that failed: the failure has had its moment on the line. A turn that
+        // starts is waiting on the model, not on a batch of its own.
         self.failed = None;
+        self.tooling = false;
     }
 
     fn end_turn(&mut self) {
         self.busy = false;
         self.borrowed_title = None;
+        // A stopped turn is waiting on nothing, whatever it was doing when it
+        // stopped: the next turn must not inherit the word.
+        self.tooling = false;
     }
 
     fn begin_compaction(&mut self, alias: &str) {
@@ -195,6 +227,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     title: String::new(),
     busy: false,
     borrowed_title: None,
+    tooling: false,
     compacting: Vec::new(),
     failed: None,
 });
@@ -235,6 +268,27 @@ pub(crate) fn idle() {
     let Ok(mut state) = STATE.lock() else { return };
     state.end_compaction();
     emit(&state);
+}
+
+/// Report the turn waiting on its tools: a batch of tool calls is running, not
+/// the model. Nothing is printed in the buffer for it — the mode line says
+/// `tool calling...` for as long as the batch runs, which is where a wait the
+/// reader has to sit through belongs. Outside comint there is no mode line, and
+/// this is a no-op.
+pub(crate) fn tool_calling() {
+    let Ok(mut state) = STATE.lock() else { return };
+    if state.set_tooling(true) {
+        emit(&state);
+    }
+}
+
+/// Report the batch returned and the turn is computing again. Named for the
+/// state it restores: the trace reads as what is happening now.
+pub(crate) fn computing() {
+    let Ok(mut state) = STATE.lock() else { return };
+    if state.set_tooling(false) {
+        emit(&state);
+    }
 }
 
 /// Report a handoff that did not finish. Its file says why and names the
@@ -353,6 +407,57 @@ mod tests {
         assert!(state.render().contains(":title=a2F0"));
         state.end_turn();
         assert!(state.render().contains("state=idle"));
+    }
+
+    /// A turn waiting on a batch of tool calls is not computing, and the report
+    /// says which wait it is: the mode line has one word for the turn.
+    #[test]
+    fn a_turn_waiting_on_its_tools_says_tooling() {
+        let mut state = State::default();
+        state.begin_turn(None);
+        state.set_tooling(true);
+        assert!(state.render().contains("state=tooling"));
+        state.set_tooling(false);
+        assert!(state.render().contains("state=working"));
+    }
+
+    /// Two batches in one turn: only the first changes anything, so the second
+    /// sends no report and the mode line is not written twice for one word.
+    #[test]
+    fn setting_tooling_twice_is_not_a_change() {
+        let mut state = State::default();
+        assert!(state.set_tooling(true));
+        assert!(!state.set_tooling(true));
+        assert!(state.set_tooling(false));
+        assert!(!state.set_tooling(false));
+    }
+
+    /// A turn stopped mid-batch must not hand `tooling` to the turn after it.
+    #[test]
+    fn a_stopped_turn_forgets_the_batch_it_was_waiting_on() {
+        let mut state = State::default();
+        state.begin_turn(None);
+        state.set_tooling(true);
+        state.end_turn();
+        state.begin_turn(None);
+        assert!(state.render().contains("state=working"));
+    }
+
+    /// A handoff summarizing beside a tool batch keeps its own state: the turn
+    /// is `tooling`, the summarizer is still `working`, and `msg_state` is what
+    /// says so — the mode line shows both words, each in its own state's face.
+    #[test]
+    fn a_handoff_beside_a_tool_batch_keeps_its_own_state() {
+        let mut state = State::default();
+        state.set_title("kat");
+        state.begin_turn(None);
+        state.set_tooling(true);
+        state.begin_compaction("kat");
+
+        let line = state.render();
+
+        assert!(line.contains("state=tooling"), "{line}");
+        assert!(line.contains(":msg_state=working"), "{line}");
     }
 
     /// A repeat of the same alias is not a change: the caller gets false and

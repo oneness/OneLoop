@@ -22,7 +22,7 @@ use crate::messages::ToolCall;
 use crate::models::RetryMode;
 use crate::output;
 use crate::providers::{ProviderRequest, ProviderResponse, is_context_overflow};
-use crate::status::TurnStatus;
+use crate::status::{self, TurnStatus};
 use crate::tools::ToolResult;
 
 /// The sentence a response with nothing in it is answered with. Printed and
@@ -77,16 +77,25 @@ fn continues(response: &ProviderResponse) -> bool {
 /// How long work may run before the trace says what it is.
 ///
 /// A start line exists to prove the process is not hung. Anything that finishes
-/// inside a second was never in doubt, and naming it while it ran only left the
-/// same text on screen twice — once as `▸ what is running`, once as `✓ what
-/// ran`. A second is about how long a reader takes to wonder.
+/// inside a second was never in doubt, and naming it while it ran said nothing
+/// the finish line would not say a moment later. A second is about how long a
+/// reader takes to wonder.
 const SAY_AFTER: Duration = Duration::from_secs(1);
+
+/// What a tool batch is doing, as the spinner animates it and as a line says it
+/// where nothing else can: one wording, two channels.
+///
+/// The calls' own labels are not on it. Each call is named and timed when it
+/// finishes, so printing the same text above that line would say it twice.
+const RUNNING_TOOLS: &str = "running tools...";
 
 /// Awaits `work`, calling `announce` only if it is still running after `after`.
 ///
 /// Where the spinner is silent — comint, a pipe, anything `output::plain()` —
-/// these lines are the only evidence a long wait is a wait and not a hang, so
-/// they are kept for exactly the waits long enough to need them.
+/// nothing else would prove a long wait is a wait and not a hang, so the
+/// announcement is kept for exactly the waits long enough to need it. What it
+/// announces with is the caller's: a trace line, or a status report where a
+/// mode line exists to show one.
 async fn when_slow<F, A>(after: Duration, announce: A, work: F) -> F::Output
 where
     F: Future,
@@ -389,13 +398,13 @@ impl Agent {
         // A batch of several calls is one request from the model, not several
         // turns: say so once, above the lines the calls will print for themselves.
         if tool_calls.len() > 1 {
-            output::step(&format!("{} tool calls in one batch", tool_calls.len()));
+            output::step(&format!(
+                "\u{2699}\u{FE0F} Running {} tool calls in one request from the model...",
+                tool_calls.len()
+            ));
         }
 
-        let spinner = SpinnerGuard::new("running tools...");
-        // A command that takes a minute must say what it is while it takes it, but
-        // only where the spinner is silent and only once the batch has run long
-        // enough to be worth naming: each call's own line carries the same label.
+        let spinner = SpinnerGuard::new(RUNNING_TOOLS);
         let labels: Vec<String> = tool_calls
             .iter()
             .map(|tc| match self.spec.tools.get(&tc.name) {
@@ -403,24 +412,33 @@ impl Agent {
                 None => tc.name.clone(),
             })
             .collect();
-        // The same label the screen showed, where it showed one: a stop
-        // explained afterwards should name the thing that was running, not the
-        // category it fell in.
+        // A stop explained afterwards should name the call that was running, not
+        // the category it fell in. While the batch runs, the ledger is the only
+        // place these labels exist: the screen says `running tools...`.
         self.waiting_on = labels.join(" · ");
 
+        // A batch that takes a minute has to say something while it takes it, and
+        // which channel says it depends on what the reader can see. A mode line
+        // exists in comint, so the status report names the wait there — `tool
+        // calling...` instead of `computing...` — and the scrollback keeps only
+        // the finished calls, each with its duration. A silent screen with no
+        // mode line has nowhere else to say it, so there the spinner's words
+        // become a trace line.
         let called = when_slow(
             SAY_AFTER,
             || {
-                if spinner.is_silent() {
-                    for label in &labels {
-                        output::running(label);
-                    }
+                status::tool_calling();
+                if spinner.is_silent() && !output::comint() {
+                    output::running(RUNNING_TOOLS);
                 }
             },
             run(self.spec.tools.clone(), &tool_calls, &self.spec.cwd),
         )
         .await;
         spinner.stop();
+        // The batch is done and the turn is back to waiting on the model, so the
+        // mode line goes back to `computing...`.
+        status::computing();
 
         // One measurement, two readers: the span the ledger records and the
         // per-call spans the trace prints both come from what each call timed
