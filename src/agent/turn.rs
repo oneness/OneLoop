@@ -398,8 +398,8 @@ impl Agent {
         // A batch of several calls is one request from the model, not several
         // turns: say so once, above the lines the calls will print for themselves.
         if tool_calls.len() > 1 {
-            output::step(&format!(
-                "\u{2699}\u{FE0F} Running {} tool calls in one request from the model...",
+            output::batch(&format!(
+                "Running {} tool calls in one request from the model...",
                 tool_calls.len()
             ));
         }

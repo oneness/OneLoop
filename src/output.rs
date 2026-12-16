@@ -115,6 +115,12 @@ pub fn running(message: &str) {
     eprintln!("{}", line(DIM, "▸", message));
 }
 
+/// A batch of tool calls dispatched in one request from the model. Dim `⚙` —
+/// the one glyph that means several calls rather than one.
+pub fn batch(message: &str) {
+    eprintln!("{}", line(DIM, "⚙", message));
+}
+
 /// Something happened that is worth mentioning in passing. Dim `→`.
 pub fn step(message: &str) {
     eprintln!("{}", line(DIM, "→", message));
